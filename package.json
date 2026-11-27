@@ -1,0 +1,117 @@
+{
+  "name": "open-mind",
+  "displayName": "Open-Mind",
+  "description": "A mind map editor for VS Code with XMind-style keyboard shortcuts, multiple layouts and themes, markers, notes, and PNG/SVG export.",
+  "version": "0.1.0",
+  "publisher": "MetroSoft-Application",
+  "icon": "resources/icon.png",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Visualization",
+    "Other"
+  ],
+  "keywords": [
+    "mindmap",
+    "mind map",
+    "xmind",
+    "outline"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    },
+    "virtualWorkspaces": {
+      "supported": true
+    }
+  },
+  "contributes": {
+    "customEditors": [
+      {
+        "viewType": "openMind.editor",
+        "displayName": "Open-Mind",
+        "selector": [
+          {
+            "filenamePattern": "*.mindmap"
+          }
+        ],
+        "priority": "default"
+      }
+    ],
+    "commands": [
+      {
+        "command": "openMind.new",
+        "title": "Open-Mind: Create a new mind map"
+      }
+    ],
+    "configuration": {
+      "title": "Open-Mind",
+      "properties": {
+        "openMind.language": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "ja",
+            "en",
+            "zh-cn",
+            "ko",
+            "fr",
+            "de",
+            "es"
+          ],
+          "default": "auto",
+          "description": "UI and message language. auto follows VS Code's display language.",
+          "enumDescriptions": [
+            "Follow VS Code display language",
+            "Japanese",
+            "English",
+            "Chinese (Simplified)",
+            "Korean",
+            "French",
+            "German",
+            "Spanish"
+          ]
+        }
+      }
+    },
+    "languages": [
+      {
+        "id": "json",
+        "extensions": [
+          ".mindmap"
+        ]
+      }
+    ],
+    "jsonValidation": [
+      {
+        "fileMatch": "*.mindmap",
+        "url": "./schema/mindmap.schema.json"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "check": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.webview.json && npm run check:documentation-comments && npm run check:changelog",
+    "check:documentation-comments": "node scripts/check-documentation-comments.mjs",
+    "check:changelog": "node scripts/check-changelog.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:extension": "npm run build && node scripts/test-extension-host.mjs",
+    "vscode:prepublish": "npm run build",
+    "package": "npm run check && npm test && vsce package --no-dependencies --allow-missing-repository"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "@types/vscode": "~1.75.1",
+    "@vscode/test-electron": "^3.1.0",
+    "@vscode/vsce": "^3.9.2",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.12"
+  }
+}

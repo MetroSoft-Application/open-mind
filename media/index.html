@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="{{language}}">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src {{cspSource}} data: blob:; style-src {{cspSource}} 'unsafe-inline'; font-src {{cspSource}}; script-src 'nonce-{{nonce}}';">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="stylesheet" href="{{styleUri}}">
+  <title data-i18n="pageTitle"></title>
+</head>
+<body>
+  <!-- 文言は data-i18n（本文）・data-i18n-title（ツールチップ）・data-i18n-placeholder の辞書キーから、表示言語に合わせて Webview のスクリプトが入れる -->
+  <div id="toolbar">
+    <div class="group">
+      <button id="btn-add-child" data-i18n="toolbar.addChild" data-i18n-title="toolbar.addChildTitle"></button>
+      <button id="btn-add-sibling" data-i18n="toolbar.addSibling" data-i18n-title="toolbar.addSiblingTitle"></button>
+      <button id="btn-add-parent" data-i18n="toolbar.addParent" data-i18n-title="toolbar.addParentTitle"></button>
+      <button id="btn-add-floating" data-i18n="toolbar.addFloating" data-i18n-title="toolbar.addFloatingTitle"></button>
+      <button id="btn-delete" data-i18n="toolbar.delete" data-i18n-title="toolbar.deleteTitle"></button>
+    </div>
+    <div class="group">
+      <label><span data-i18n="toolbar.layout"></span>
+        <select id="sel-layout">
+          <option value="mindmap" data-i18n="layouts.mindmap"></option>
+          <option value="logic" data-i18n="layouts.logic"></option>
+          <option value="org" data-i18n="layouts.org"></option>
+        </select>
+      </label>
+      <label><span data-i18n="toolbar.theme"></span>
+        <select id="sel-theme"></select>
+      </label>
+    </div>
+    <div class="group">
+      <button id="btn-style" data-i18n="toolbar.style" data-i18n-title="toolbar.styleTitle"></button>
+      <button id="btn-marker" data-i18n="toolbar.marker" data-i18n-title="toolbar.markerTitle"></button>
+      <button id="btn-note" data-i18n="toolbar.note" data-i18n-title="toolbar.noteTitle"></button>
+      <button id="btn-properties" data-i18n="toolbar.properties" data-i18n-title="toolbar.propertiesTitle"></button>
+    </div>
+    <div class="group">
+      <button id="btn-undo" data-i18n="toolbar.undo" data-i18n-title="toolbar.undoTitle"></button>
+      <button id="btn-redo" data-i18n="toolbar.redo" data-i18n-title="toolbar.redoTitle"></button>
+    </div>
+    <div class="group">
+      <button id="btn-zoom-out" data-i18n-title="toolbar.zoomOutTitle">-</button>
+      <span id="zoom-label">100%</span>
+      <button id="btn-zoom-in" data-i18n-title="toolbar.zoomInTitle">+</button>
+      <button id="btn-fit" data-i18n="toolbar.fit" data-i18n-title="toolbar.fitTitle"></button>
+    </div>
+    <div class="group">
+      <button id="btn-export-png" data-i18n-title="toolbar.exportPngTitle">PNG</button>
+      <button id="btn-export-svg" data-i18n-title="toolbar.exportSvgTitle">SVG</button>
+    </div>
+  </div>
+
+  <div id="main">
+    <!-- 選択中トピックのプロパティグリッド。編集は最後に選択したトピック 1 つだけに適用する -->
+    <aside id="prop-panel">
+      <div class="panel-header" data-i18n="props.title"></div>
+      <div class="prop-body">
+        <p id="prop-empty" class="prop-message" data-i18n="props.empty"></p>
+        <p id="prop-multi" class="prop-message" hidden></p>
+        <div id="prop-fields" hidden>
+          <div class="prop-row"><span class="prop-label" data-i18n="props.kind"></span><span id="prop-kind"></span></div>
+          <label class="prop-field"><span class="prop-label" data-i18n="props.text"></span><textarea id="prop-text" rows="2" spellcheck="false"></textarea></label>
+          <label class="prop-field"><span class="prop-label" data-i18n="props.note"></span><textarea id="prop-note" rows="4"></textarea></label>
+          <div class="prop-field">
+            <span class="prop-label" data-i18n="props.fill"></span>
+            <div class="prop-color"><input type="color" id="prop-fill"><code id="prop-fill-value"></code><button id="prop-fill-reset" data-i18n="props.reset"></button></div>
+          </div>
+          <div class="prop-field">
+            <span class="prop-label" data-i18n="props.color"></span>
+            <div class="prop-color"><input type="color" id="prop-color"><code id="prop-color-value"></code><button id="prop-color-reset" data-i18n="props.reset"></button></div>
+          </div>
+          <div class="prop-field">
+            <span class="prop-label" data-i18n="props.markers"></span>
+            <div id="prop-markers"></div>
+          </div>
+          <label class="prop-check"><input type="checkbox" id="prop-collapsed"><span data-i18n="props.collapsed"></span></label>
+          <div class="prop-field" id="prop-position-row">
+            <span class="prop-label" data-i18n="props.position"></span>
+            <div class="prop-xy"><input type="number" id="prop-x" step="1"><input type="number" id="prop-y" step="1"></div>
+          </div>
+          <div class="prop-row"><span class="prop-label" data-i18n="props.id"></span><code id="prop-id"></code></div>
+          <div class="prop-row"><span class="prop-label" data-i18n="props.children"></span><span id="prop-children"></span></div>
+          <div class="prop-row"><span class="prop-label" data-i18n="props.descendants"></span><span id="prop-descendants"></span></div>
+          <div class="prop-field" id="prop-extra-row"><span class="prop-label" data-i18n="props.extra"></span><pre id="prop-extra"></pre></div>
+        </div>
+      </div>
+    </aside>
+    <div id="canvas" tabindex="0">
+      <svg id="mindmap" xmlns="http://www.w3.org/2000/svg">
+        <g id="viewport">
+          <g id="layer-edges"></g>
+          <g id="layer-nodes"></g>
+          <g id="layer-overlay"></g>
+        </g>
+      </svg>
+      <textarea id="node-editor" spellcheck="false" rows="1"></textarea>
+      <div id="drag-ghost"></div>
+    </div>
+    <aside id="note-panel" hidden>
+      <div class="note-header">
+        <span id="note-title" data-i18n="note.title"></span>
+        <button id="btn-note-close" data-i18n="note.close" data-i18n-title="note.close"></button>
+      </div>
+      <textarea id="note-text" data-i18n-placeholder="note.placeholder"></textarea>
+    </aside>
+  </div>
+
+  <div id="statusbar" data-i18n="statusbar"></div>
+
+  <div id="popover-style" class="popover" hidden></div>
+  <div id="popover-marker" class="popover" hidden></div>
+
+  <div id="error-overlay" hidden>
+    <div class="error-box">
+      <p data-i18n="errors.cannotLoad"></p>
+      <pre id="error-message"></pre>
+      <button id="btn-open-text" data-i18n="errors.openAsText"></button>
+    </div>
+  </div>
+
+  <script nonce="{{nonce}}" src="{{scriptUri}}"></script>
+</body>
+</html>

@@ -1,0 +1,62 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Mind Map",
+  "description": "An Open-Mind mind map document.",
+  "type": "object",
+  "required": ["root"],
+  "properties": {
+    "version": { "type": "integer", "description": "File format version." },
+    "layout": { "enum": ["mindmap", "logic", "org"], "description": "Map layout: mind map (both sides), logic chart (right), or org chart." },
+    "theme": { "enum": ["classic", "rainbow", "business", "dark"], "description": "Color theme." },
+    "root": { "$ref": "#/definitions/topic", "description": "The central topic." },
+    "floating": {
+      "type": "array",
+      "description": "Floating topics that aren't connected to the central topic.",
+      "items": {
+        "allOf": [
+          { "$ref": "#/definitions/topic" },
+          { "required": ["position"] }
+        ]
+      }
+    }
+  },
+  "definitions": {
+    "topic": {
+      "type": "object",
+      "required": ["text"],
+      "properties": {
+        "id": { "type": "string", "description": "Unique topic ID." },
+        "text": { "type": "string", "description": "Topic text. May contain line breaks." },
+        "position": {
+          "type": "object",
+          "description": "Position of a floating topic, relative to the center of the central topic.",
+          "required": ["x", "y"],
+          "properties": {
+            "x": { "type": "number" },
+            "y": { "type": "number" }
+          }
+        },
+        "collapsed": { "type": "boolean", "description": "Whether the subtopics are folded." },
+        "note": { "type": "string", "description": "Notes for the topic." },
+        "markers": {
+          "type": "array",
+          "description": "Marker IDs such as priority-1, task-50, flag-red, or star-yellow.",
+          "items": { "type": "string" }
+        },
+        "style": {
+          "type": "object",
+          "description": "Topic colors in #rrggbb format.",
+          "properties": {
+            "fill": { "type": "string", "description": "Fill color." },
+            "color": { "type": "string", "description": "Text color." }
+          }
+        },
+        "children": {
+          "type": "array",
+          "description": "Subtopics.",
+          "items": { "$ref": "#/definitions/topic" }
+        }
+      }
+    }
+  }
+}
