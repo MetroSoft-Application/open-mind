@@ -1,5 +1,5 @@
 /**
- * @fileoverview マインドマップ文書（.mindmap）のデータ型と、Extension Host と Webview の双方で使う純粋な変換処理。
+ * @fileoverview マインドマップ文書（.openmind）のデータ型と、Extension Host と Webview の双方で使う純粋な変換処理。
  *
  * 実行境界: shared（Extension Host と Webview の両方からバンドルされる）。DOM・VS Code API・Node API に依存しない。
  * 主要な入出力: JSON テキスト <-> MindmapDoc（囲み枠・要約・関連線を含む）、インデント付きテキスト <-> Topic。
@@ -232,7 +232,7 @@ export function createDefaultDoc(texts: DefaultTopicTexts, idFactory: () => stri
 export type MindmapFormatErrorCode = 'notObject' | 'noRoot' | 'topicNotObject';
 
 /**
- * .mindmap の内容がマインドマップとして読めない場合のエラー。
+ * .openmind の内容がマインドマップとして読めない場合のエラー。
  * message は開発者向けの英語で、利用者には code から表示言語の文言を引いて表示する。
  */
 export class MindmapFormatError extends Error {

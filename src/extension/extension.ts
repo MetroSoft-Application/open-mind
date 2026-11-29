@@ -1,5 +1,5 @@
 /**
- * @fileoverview マインドマップ拡張機能のエントリポイント。.mindmap 用の Custom Text Editor と新規作成コマンドを登録する。
+ * @fileoverview マインドマップ拡張機能のエントリポイント。.openmind 用の Custom Text Editor と新規作成コマンドを登録する。
  *
  * 実行境界: Extension Host（esbuild で dist/extension.js へバンドルする）。
  * 主要な入出力: VS Code の TextDocument（正本）と Webview の postMessage。
@@ -32,7 +32,7 @@ const NEW_COMMAND = 'openMind.new';
 const NEW_IN_FOLDER_COMMAND = 'openMind.newInFolder';
 
 /** 新規作成するファイルの拡張子。customEditors の filenamePattern と一致させる。 */
-const MINDMAP_EXTENSION = '.mindmap';
+const MINDMAP_EXTENSION = '.openmind';
 
 /** ファイル名に使えない文字（Windows の制限に合わせる）と制御文字。 */
 const INVALID_FILE_NAME = /[\\/:*?"<>|\u0000-\u001f]/;
@@ -110,7 +110,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * .mindmap 文書を Webview 上のマインドマップとして編集する Custom Text Editor。
+ * .openmind 文書を Webview 上のマインドマップとして編集する Custom Text Editor。
  * 同じ文書を複数のエディタで開くことを許可し、各パネルが個別に同期状態を持つ。
  */
 class MindmapEditorProvider implements vscode.CustomTextEditorProvider {
@@ -400,15 +400,15 @@ class MindmapEditorProvider implements vscode.CustomTextEditorProvider {
 }
 
 /**
- * 保存ダイアログで場所を選ばせ、既定内容の .mindmap を作成してマインドマップエディタで開く。
+ * 保存ダイアログで場所を選ばせ、既定内容の .openmind を作成してマインドマップエディタで開く。
  * 既定のトピックの文言は表示言語に合わせる。キャンセル時は何もしない。
  */
 async function createNewMindmap(): Promise<void> {
     const m = messages();
     const folder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
     const target = await vscode.window.showSaveDialog({
-        defaultUri: folder ? vscode.Uri.joinPath(folder.uri, 'untitled.mindmap') : undefined,
-        filters: { [m.host.mindmapFilter]: ['mindmap'] },
+        defaultUri: folder ? vscode.Uri.joinPath(folder.uri, 'untitled.openmind') : undefined,
+        filters: { [m.host.mindmapFilter]: ['openmind'] },
         saveLabel: m.host.createLabel
     });
     if (!target) {
@@ -433,9 +433,9 @@ async function pathExists(uri: vscode.Uri): Promise<boolean> {
 }
 
 /**
- * 入力されたファイル名に、拡張子 .mindmap を補う。前後の空白は取り除く。
+ * 入力されたファイル名に、拡張子 .openmind を補う。前後の空白は取り除く。
  * @param value - 入力されたファイル名。
- * @returns .mindmap で終わるファイル名。空なら空文字。
+ * @returns .openmind で終わるファイル名。空なら空文字。
  */
 function toMindmapFileName(value: string): string {
     const name = value.trim();
@@ -467,7 +467,7 @@ async function validateNewFileName(folder: vscode.Uri, value: string, m: Message
 }
 
 /**
- * フォルダ内で使われていない既定のファイル名を返す（untitled.mindmap、untitled-2.mindmap …）。
+ * フォルダ内で使われていない既定のファイル名を返す（untitled.openmind、untitled-2.openmind …）。
  * @param folder - 作成先のフォルダ。
  * @returns 既存のファイルと重ならないファイル名。
  */
@@ -481,9 +481,9 @@ async function availableFileName(folder: vscode.Uri): Promise<string> {
 }
 
 /**
- * エクスプローラーの右クリックメニューから、選んだ場所に既定内容の .mindmap を作成してマインドマップエディタで開く。
+ * エクスプローラーの右クリックメニューから、選んだ場所に既定内容の .openmind を作成してマインドマップエディタで開く。
  * フォルダを右クリックした場合はそのフォルダに、ファイルを右クリックした場合はそのファイルと同じフォルダに作る。
- * 名前の入力欄では、空の名前・使えない文字・同じ名前のファイルを検査し、拡張子 .mindmap は省略できる。
+ * 名前の入力欄では、空の名前・使えない文字・同じ名前のファイルを検査し、拡張子 .openmind は省略できる。
  * 場所が渡されない場合（キーボードショートカットなど）は、保存ダイアログで場所を選ぶ通常の新規作成にする。キャンセル時は何もしない。
  * @param resource - 右クリックした場所。
  * @param fileName - 作成するファイル名。指定すると入力欄を出さずに作成する（統合テストから使う）。

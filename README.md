@@ -1,128 +1,78 @@
 # Open-Mind
 
-Open-Mind is a Visual Studio Code extension for editing mind maps in `.mindmap` files. Organize ideas with the keyboard or mouse, then save the map as a plain JSON file that can also be reviewed in a text editor.
+Map ideas as they take shape: build branches with XMind-style shortcuts, rearrange topics by dragging, and mark connections as you go.
 
-<img src="./resources/image1.png" alt="Open-Mind editor showing a selected topic, properties panel, and Rainbow mind map" width="800">
+<img src="./resources/image1.png" alt="Selected topic and properties panel in a Rainbow mind map" width="800">
 
-## Get started
+## Start with a map
 
-1. In the Explorer, right-click a folder or file and choose **New Mind Map...**. Enter a name; `.mindmap` is optional. You can also run **Open-Mind: Create a new mind map** from the Command Palette.
-2. Open the new `.mindmap` file. Open-Mind opens it as a visual editor.
-3. Select a topic and press `Tab` to add a subtopic, or `Enter` to add a sibling. Double-click the background to add a floating topic.
-4. Save with the usual VS Code command. To inspect the JSON, right-click the editor tab and choose **Reopen Editor With... > Text Editor**.
-
-Requires VS Code 1.75 or later. The interface is available in Japanese, English, Simplified Chinese, Korean, French, German, and Spanish. Set `openMind.language` to a language code or leave it at `auto` to follow VS Code.
+Right-click a folder or file in the Explorer and choose **New Mind Map...**, or run **Open-Mind: Create a new mind map** from the Command Palette. Open an existing `.openmind` file to edit it.
 
 ## Choose a layout
 
-Use the layout selector in the toolbar. These diagrams illustrate the three available arrangements; they are explanatory examples, not editor screenshots.
+Choose a layout and theme from the toolbar. These diagrams show the three arrangements.
 
-### Mind Map
+**Mind Map** — branches on both sides
 
-Branches spread to both sides of the central topic. Use this layout to explore several areas at once.
+![Mind Map layout with branches on both sides](./resources/readme-mindmap.svg)
 
-![Illustration of the Mind Map layout, with topics on both sides](./resources/readme-mindmap.svg)
+**Logic Chart** — branches to the right
 
-### Logic Chart
+![Logic Chart layout with branches to the right](./resources/readme-logic.svg)
 
-Branches proceed from left to right. Use it to show a sequence or breakdown in one direction.
+**Org Chart** — hierarchy from top to bottom
 
-![Illustration of the Logic Chart layout, with topics to the right](./resources/readme-logic.svg)
+![Org Chart layout with topics arranged top to bottom](./resources/readme-org.svg)
 
-### Org Chart
+New maps use the **Rainbow** theme. **Classic**, **Business**, and **Dark** are also available. Layout and theme are saved with the map.
 
-Branches descend from the central topic. Use it for a hierarchy or organizational structure.
+## Build and rearrange topics
 
-![Illustration of the Org Chart layout, with topics below the root](./resources/readme-org.svg)
+Select a topic and press `Tab` to add a child, `Enter` to add a sibling, or `Ctrl+Enter` to insert a parent. The **+** buttons provide the same child and sibling actions.
 
-Choose **Classic**, **Rainbow**, **Business**, or **Dark** in the theme selector. The layout and theme are stored with the map.
+Drag a topic onto another to make it a child; drop near an edge to place it before or after that topic. Drag topics to reorder them. Double-click the canvas to add an unconnected topic, or drag a topic sideways from its siblings (vertically in Org Chart) to detach it.
 
-## Build and arrange topics
+![A floating topic separated from the main map](./resources/readme-floating.svg)
 
-Select a topic to show its nearby **+** buttons. Add a subtopic or sibling there, or use the keyboard. The small format bar beside the last selected topic provides fill color, text color, notes, label, and link. The properties panel also edits the last selected topic and shows its ID and subtopic counts.
+Use `Ctrl` or `Shift`+click, or drag across the canvas, to select multiple topics. Paste an indented outline or bullet list to create a branch. Edit topic text in the properties panel or press `F2`.
 
-Drag a topic to reorder it or move it under another topic. Drag it away from its siblings to make it floating; drag a floating topic onto another topic to attach it. Double-clicking an empty area also creates a floating topic.
+## Add notes and connections
 
-Drop onto the middle of another topic to make a subtopic. Drop near its edge to insert before or after it. In Mind Map, drop a main topic on a topic across the center to move the branch to that side. In Org Chart, sibling order runs left to right.
+Select topics and choose **Boundary** or **Summary**. A boundary also includes the selected topics' descendants. Annotations are created with starter text, so you can place them first and edit the text afterward.
 
-![Illustration of a floating idea kept separate from the main map](./resources/readme-floating.svg)
+For a **Relationship**, select two topics and click **Relationship**, or select one topic, click **Relationship**, then select the other topic. Click an annotation's text to edit it.
 
-Select several topics with `Ctrl`+click or `Shift`+click, or drag across the background to select an area. Deletion, colors, folding, copying, and cutting can apply to multiple topics. Paste indented text or a bullet list to turn it into a topic hierarchy.
+![Boundary around topics, summary, and relationship](./resources/readme-annotations.svg)
 
-The properties panel edits only the topic selected last. When you paste several topics, they are added below that topic. Undo and redo use VS Code's standard commands.
+Edit **Notes** in the properties panel. Add a **Label** or **Link** from the toolbar; links accept `http`, `https`, and `mailto` URLs. Use `Alt`+click to open a topic link. Search with `Ctrl+F` to find topic text, labels, and notes.
 
-## Add context and connections
+## Export and edit the file
 
-Select topics and use **Boundary** to enclose a group, **Summary** to add a bracketed conclusion, or **Relationship** to connect exactly two topics. Each annotation appears immediately with temporary text; click it to replace the text or remove it. A boundary includes descendants of its selected topics.
+Export from the toolbar as **PNG**, **SVG**, or **draw.io SVG** (`.drawio.svg`). The draw.io file keeps map elements editable in draw.io.
 
-![Illustration of a boundary, summary, and relationship](./resources/readme-annotations.svg)
+Mind maps are JSON files. To edit one as text, choose **Reopen Editor With... > Text Editor**. The [JSON schema](./schema/mindmap.schema.json) provides validation and completion.
 
-Use **Label** for a short tag and **Notes** for longer details. Add a link with **Link**, then `Alt`+click its topic to open it. Links support `http://`, `https://`, and `mailto:`. Search looks through topic text, labels, and notes.
+## Keyboard and mouse
 
-## Export a map
-
-Open the export menu in the toolbar and choose a format:
-
-| Format | Result |
-| --- | --- |
-| PNG | A bitmap image rendered at twice the map's resolution. |
-| SVG | A scalable image of the visible map. |
-| draw.io SVG (`.drawio.svg`) | A diagram that keeps topics, connectors, labels, boundaries, summaries, and relationships as editable draw.io shapes. Notes become tooltips and links remain clickable. |
-
-The editor asks where to save the exported file. For a map to try, open [the sample mind map](./sample/sample.mindmap).
-
-## Keyboard and mouse reference
-
-On macOS, use `Cmd` in place of `Ctrl` where applicable. Hover over a toolbar button for its description and shortcut.
+On macOS, use `Cmd` in place of `Ctrl` where applicable.
 
 | Action | Shortcut or gesture |
 | --- | --- |
-| Subtopic / sibling after / sibling before | `Tab` or `Insert` / `Enter` / `Shift+Enter` |
-| Parent topic / floating topic | `Ctrl+Enter` / double-click the background |
-| Edit selected topic / append text | `F2` / `Space` or double-click |
-| New line / confirm / cancel while editing | `Shift+Enter` / `Enter` / `Esc` |
-| Delete a topic and its descendants | `Delete` or `Backspace` |
-| Delete only a topic, keeping its descendants | `Ctrl+Delete` or `Ctrl+Backspace` |
-| Move selection / select multiple | Arrow keys / `Ctrl`+click or `Shift`+click |
-| Go to the central topic | `Ctrl+R` or `Ctrl+Home` |
-| Select all / siblings / subtopics | `Ctrl+A` / `Ctrl+Shift+A` / `Ctrl+Alt+A` |
-| Reorder siblings | `Alt+Up` / `Alt+Down`; also `Alt+Left` / `Alt+Right` in Org Chart |
-| Fold / unfold / toggle | `-` / `+` / `Ctrl+/` |
-| Fold / unfold everything below the selection | `/` / `*` |
-| Search / notes | `Ctrl+F` / `F4` |
+| Add child / sibling / parent | `Tab` / `Enter` / `Ctrl+Enter` |
+| Edit / confirm / new line / cancel | `F2` / `Enter` / `Shift+Enter` / `Esc` |
+| Delete topic and descendants / keep its children | `Delete` / `Ctrl+Delete` |
+| Reorder siblings | `Alt+Up` / `Alt+Down`; in Org Chart, `Alt+Left` / `Alt+Right` |
+| Fold / unfold selected topic | `-` / `+` |
+| Search | `Ctrl+F` |
 | Copy / cut / paste | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` |
 | Undo / redo | `Ctrl+Z` / `Ctrl+Y` |
-| Zoom in / out / actual size | `Ctrl+=` / `Ctrl+-` (5 percentage points per press) / `Ctrl+0`, or `Ctrl`+mouse wheel |
-| Pan | Middle-button drag or mouse wheel |
+| Zoom in / out / reset | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` |
+| Pan / zoom at pointer | Mouse wheel / `Ctrl`+mouse wheel |
 
-The toolbar scrolls horizontally when the editor is narrow. The **+** buttons appear when exactly one topic is selected and you are not editing or dragging; press `Esc` to hide them until you select another topic.
+Zoom buttons and `Ctrl+=` / `Ctrl+-` change scale in 5 percentage-point steps. Middle-button drag pans the map.
 
-## Settings
+## Language and requirements
 
-| Setting | Default | Values |
-| --- | --- | --- |
-| `openMind.language` | `auto` | `auto` follows VS Code; `ja`, `en`, `zh-cn`, `ko`, `fr`, `de`, and `es` select a language. Unsupported display languages fall back to English. Open editors update when this setting changes. |
+Set `openMind.language` to `auto` or choose `ja`, `en`, `zh-cn`, `ko`, `fr`, `de`, or `es`.
 
-## File format
-
-`.mindmap` files are JSON. A small map looks like this:
-
-```json
-{
-  "version": 1,
-  "layout": "mindmap",
-  "theme": "rainbow",
-  "root": {
-    "id": "n1",
-    "text": "Project",
-    "children": [{ "id": "n2", "text": "Plan", "children": [] }]
-  },
-  "floating": []
-}
-```
-
-The `floating` array holds topics outside the main tree. Topics may also have notes, labels, links, and colors. Boundaries, summaries, and relationships refer to topic IDs. The included [JSON schema](./schema/mindmap.schema.json) provides completion and validation when you open a map as text. Older `markers` data is retained on save, although markers are no longer shown or edited.
-
-## License
-
-MIT. See [LICENSE.md](./LICENSE.md).
+Requires VS Code 1.75 or later. Licensed under [MIT](./LICENSE.md).

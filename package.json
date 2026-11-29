@@ -2,7 +2,7 @@
   "name": "open-mind",
   "displayName": "Open-Mind",
   "description": "A mind map editor for VS Code with XMind-style keyboard shortcuts, multiple layouts and themes, notes, and PNG/SVG export.",
-  "version": "0.1.0",
+  "version": "0.0.1",
   "publisher": "MetroSoft-Application",
   "icon": "resources/icon.png",
   "license": "MIT",
@@ -36,7 +36,7 @@
         "displayName": "Open-Mind",
         "selector": [
           {
-            "filenamePattern": "*.mindmap"
+            "filenamePattern": "*.openmind"
           }
         ],
         "priority": "default"
@@ -101,13 +101,13 @@
       {
         "id": "json",
         "extensions": [
-          ".mindmap"
+          ".openmind"
         ]
       }
     ],
     "jsonValidation": [
       {
-        "fileMatch": "*.mindmap",
+        "fileMatch": "*.openmind",
         "url": "./schema/mindmap.schema.json"
       }
     ]

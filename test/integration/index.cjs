@@ -4,7 +4,7 @@
  * 検証する仕様:
  * - 拡張機能が有効化され、新規作成コマンドと表示言語の設定（openMind.language、既定値 auto）が登録されること。
  * - エクスプローラーの右クリックメニューからの新規作成（openMind.newInFolder）が、選んだフォルダにファイルを作って開き、既存のファイルを上書きしないこと。
- * - .mindmap ファイルがマインドマップエディタ（Custom Editor）で開け、対応する TextDocument が読み込まれること。
+ * - .openmind ファイルがマインドマップエディタ（Custom Editor）で開け、対応する TextDocument が読み込まれること。
  * 対象外: Webview 内の描画と操作（Extension Host の API からは観測できないため、F5 での実機確認で補う）。
  * 回帰リスク: package.json の main、viewType、activation の不整合、dist/ の出力先変更による起動失敗。
  */
@@ -56,8 +56,9 @@ async function run() {
 
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mindmap-ext-it-'));
   try {
-    const file = path.join(dir, 'test.mindmap');
-    await fs.copyFile(path.resolve(__dirname, '..', '..', 'sample', 'sample.mindmap'), file);
+    const file = path.join(dir, 'test.openmind');
+    const fixture = { version: 1, layout: 'mindmap', theme: 'classic', root: { id: 'root', text: 'Test map', children: [] } };
+    await fs.writeFile(file, JSON.stringify(fixture), 'utf8');
     const uri = vscode.Uri.file(file);
     await vscode.commands.executeCommand('vscode.openWith', uri, VIEW_TYPE);
 
@@ -81,7 +82,7 @@ async function run() {
 /**
  * エクスプローラーの右クリックメニューの「新しいマインドマップ...」（openMind.newInFolder）を検証する。
  * 名前の入力欄は自動で操作できないため、コマンドの第 2 引数でファイル名を渡す。
- * フォルダに作られて Open-Mind で開くこと、拡張子 .mindmap を補うこと、ファイルを選んだときは同じフォルダに作ること、
+ * フォルダに作られて Open-Mind で開くこと、拡張子 .openmind を補うこと、ファイルを選んだときは同じフォルダに作ること、
  * 同じ名前のファイルを上書きしないことを確かめる。
  * @param {string} dir - 作成先にする一時フォルダ。
  * @returns {Promise<void>}
@@ -93,7 +94,7 @@ async function checkNewInFolder(dir) {
 
   // フォルダを右クリックして、拡張子を省略した名前で作る
   await vscode.commands.executeCommand('openMind.newInFolder', vscode.Uri.file(dir), 'from-folder');
-  const created = path.join(dir, 'from-folder.mindmap');
+  const created = path.join(dir, 'from-folder.openmind');
   const text = await fs.readFile(created, 'utf8');
   const doc = JSON.parse(text);
   assert.ok(doc.root && doc.root.text, '新規ファイルに中心トピックがありません。');
@@ -106,8 +107,8 @@ async function checkNewInFolder(dir) {
   await vscode.commands.executeCommand('workbench.action.closeAllEditors');
 
   // ファイルを右クリックした場合は、そのファイルと同じフォルダに作る
-  await vscode.commands.executeCommand('openMind.newInFolder', vscode.Uri.file(created), 'beside-file.mindmap');
-  await fs.access(path.join(dir, 'beside-file.mindmap'));
+  await vscode.commands.executeCommand('openMind.newInFolder', vscode.Uri.file(created), 'beside-file.openmind');
+  await fs.access(path.join(dir, 'beside-file.openmind'));
   await vscode.commands.executeCommand('workbench.action.closeAllEditors');
 
   // 同じ名前のファイルがある場合は上書きしない
