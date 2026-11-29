@@ -9,52 +9,62 @@
 </head>
 <body>
   <!-- 文言は data-i18n（本文）・data-i18n-title（ツールチップ）・data-i18n-placeholder の辞書キーから、表示言語に合わせて Webview のスクリプトが入れる -->
-  <div id="toolbar">
-    <div class="group">
-      <button id="btn-add-child" data-i18n="toolbar.addChild" data-i18n-title="toolbar.addChildTitle"></button>
-      <button id="btn-add-sibling" data-i18n="toolbar.addSibling" data-i18n-title="toolbar.addSiblingTitle"></button>
-      <button id="btn-add-parent" data-i18n="toolbar.addParent" data-i18n-title="toolbar.addParentTitle"></button>
-      <button id="btn-add-floating" data-i18n="toolbar.addFloating" data-i18n-title="toolbar.addFloatingTitle"></button>
-      <button id="btn-delete" data-i18n="toolbar.delete" data-i18n-title="toolbar.deleteTitle"></button>
-    </div>
-    <div class="group">
-      <label><span data-i18n="toolbar.layout"></span>
-        <select id="sel-layout">
-          <option value="mindmap" data-i18n="layouts.mindmap"></option>
-          <option value="logic" data-i18n="layouts.logic"></option>
-          <option value="org" data-i18n="layouts.org"></option>
-        </select>
-      </label>
-      <label><span data-i18n="toolbar.theme"></span>
-        <select id="sel-theme"></select>
-      </label>
-    </div>
-    <div class="group">
-      <button id="btn-style" data-i18n="toolbar.style" data-i18n-title="toolbar.styleTitle"></button>
-      <button id="btn-marker" data-i18n="toolbar.marker" data-i18n-title="toolbar.markerTitle"></button>
-      <button id="btn-note" data-i18n="toolbar.note" data-i18n-title="toolbar.noteTitle"></button>
-      <button id="btn-properties" data-i18n="toolbar.properties" data-i18n-title="toolbar.propertiesTitle"></button>
-    </div>
-    <div class="group">
-      <button id="btn-undo" data-i18n="toolbar.undo" data-i18n-title="toolbar.undoTitle"></button>
-      <button id="btn-redo" data-i18n="toolbar.redo" data-i18n-title="toolbar.redoTitle"></button>
-    </div>
-    <div class="group">
-      <button id="btn-zoom-out" data-i18n-title="toolbar.zoomOutTitle">-</button>
+  <!--
+    アイコン帯（高さ 30px の 1 段）。data-icon のアイコンは Webview のスクリプトが SVG で描く。
+    ボタンは、何ができるかがアイコンだけでは伝わりにくいため、アイコンの横に文字のラベル（tb-labeled）を付け、data-i18n-title でツールチップを付ける。
+    例外は倍率の表示と並ぶ拡大・縮小のボタンで、アイコンだけとし data-i18n-label（読み上げ名）で名前を付ける。
+    幅が足りない場合は、意味が広く知られたアイコンのボタンから順にラベルを隠し（順はスクリプトの TOOLBAR_LABEL_COLLAPSE_ORDER）、
+    それでも足りない場合は折り返さず横にスクロールし、キャンバスの高さを変えない。
+  -->
+  <div id="toolbar" role="toolbar" data-i18n-label="toolbar.ribbonLabel">
+    <button id="btn-undo" type="button" class="tb-btn tb-labeled" data-icon="undo" data-i18n-title="toolbar.undoTitle"><span data-i18n="toolbar.undo"></span></button>
+    <button id="btn-redo" type="button" class="tb-btn tb-labeled" data-icon="redo" data-i18n-title="toolbar.redoTitle"><span data-i18n="toolbar.redo"></span></button>
+    <span class="tb-sep" aria-hidden="true"></span>
+    <button id="btn-add-child" type="button" class="tb-btn tb-labeled" data-icon="child" data-i18n-title="toolbar.addChildTitle"><span data-i18n="toolbar.addChild"></span></button>
+    <button id="btn-add-sibling" type="button" class="tb-btn tb-labeled" data-icon="sibling" data-i18n-title="toolbar.addSiblingTitle"><span data-i18n="toolbar.addSibling"></span></button>
+    <button id="btn-add-parent" type="button" class="tb-btn tb-labeled" data-icon="parent" data-i18n-title="toolbar.addParentTitle"><span data-i18n="toolbar.addParent"></span></button>
+    <button id="btn-add-floating" type="button" class="tb-btn tb-labeled" data-icon="floating" data-i18n-title="toolbar.addFloatingTitle"><span data-i18n="toolbar.addFloating"></span></button>
+    <button id="btn-delete" type="button" class="tb-btn tb-labeled" data-icon="del" data-i18n-title="toolbar.deleteTitle"><span data-i18n="toolbar.delete"></span></button>
+    <span class="tb-sep" aria-hidden="true"></span>
+    <button id="btn-relationship" type="button" class="tb-btn tb-labeled" aria-pressed="false" data-icon="rel" data-i18n-title="toolbar.relationship"><span data-i18n="toolbar.relationship"></span></button>
+    <button id="btn-boundary" type="button" class="tb-btn tb-labeled" data-icon="boundary" data-i18n-title="toolbar.boundary"><span data-i18n="toolbar.boundary"></span></button>
+    <button id="btn-summary" type="button" class="tb-btn tb-labeled" data-icon="summary" data-i18n-title="toolbar.summary"><span data-i18n="toolbar.summary"></span></button>
+    <button id="btn-label" type="button" class="tb-btn tb-labeled" data-icon="label" data-i18n-title="toolbar.label"><span data-i18n="toolbar.label"></span></button>
+    <button id="btn-link" type="button" class="tb-btn tb-labeled" data-icon="link" data-i18n-title="toolbar.link"><span data-i18n="toolbar.link"></span></button>
+    <button id="btn-note" type="button" class="tb-btn tb-labeled" data-icon="note" data-i18n-title="toolbar.noteTitle"><span data-i18n="toolbar.note"></span></button>
+    <span class="tb-sep" aria-hidden="true"></span>
+    <label class="tb-select" data-i18n-title="toolbar.layout"><span data-icon="layout" aria-hidden="true"></span>
+      <select id="sel-layout" data-i18n-label="toolbar.layout">
+        <option value="mindmap" data-i18n="layouts.mindmap"></option>
+        <option value="logic" data-i18n="layouts.logic"></option>
+        <option value="org" data-i18n="layouts.org"></option>
+      </select>
+    </label>
+    <label class="tb-select" data-i18n-title="toolbar.theme"><span data-icon="theme" aria-hidden="true"></span>
+      <select id="sel-theme" data-i18n-label="toolbar.theme"></select>
+    </label>
+    <span class="tb-sep" aria-hidden="true"></span>
+    <label class="tb-search"><span data-icon="search" aria-hidden="true"></span><input id="search-input" type="search" data-i18n-placeholder="toolbar.search"></label>
+    <button id="btn-search-next" type="button" class="tb-btn tb-labeled" data-icon="next" data-i18n-title="toolbar.searchNext"><span data-i18n="toolbar.searchNext"></span></button>
+    <span class="tb-spacer"></span>
+    <div class="tb-zoom" role="group" data-i18n-label="toolbar.zoomLabel">
+      <button id="btn-zoom-out" type="button" class="tb-btn" data-icon="minus" data-i18n-title="toolbar.zoomOutTitle" data-i18n-label="toolbar.zoomOutTitle"></button>
       <span id="zoom-label">100%</span>
-      <button id="btn-zoom-in" data-i18n-title="toolbar.zoomInTitle">+</button>
-      <button id="btn-fit" data-i18n="toolbar.fit" data-i18n-title="toolbar.fitTitle"></button>
+      <button id="btn-zoom-in" type="button" class="tb-btn" data-icon="plus" data-i18n-title="toolbar.zoomInTitle" data-i18n-label="toolbar.zoomInTitle"></button>
+      <button id="btn-fit" type="button" class="tb-btn tb-labeled" data-icon="fit" data-i18n-title="toolbar.fitTitle"><span data-i18n="toolbar.fit"></span></button>
     </div>
-    <div class="group">
-      <button id="btn-export-png" data-i18n-title="toolbar.exportPngTitle">PNG</button>
-      <button id="btn-export-svg" data-i18n-title="toolbar.exportSvgTitle">SVG</button>
-    </div>
+    <span class="tb-sep" aria-hidden="true"></span>
+    <button id="btn-export" type="button" class="tb-btn tb-labeled" aria-haspopup="menu" aria-controls="popover-export" aria-expanded="false" data-icon="exp" data-i18n-title="toolbar.export"><span data-i18n="toolbar.export"></span></button>
+    <button id="btn-properties" type="button" class="tb-btn tb-labeled" aria-controls="prop-panel" aria-expanded="true" data-icon="panel" data-i18n-title="toolbar.propertiesTitle"><span data-i18n="toolbar.properties"></span></button>
   </div>
 
   <div id="main">
     <!-- 選択中トピックのプロパティグリッド。編集は最後に選択したトピック 1 つだけに適用する -->
     <aside id="prop-panel">
-      <div class="panel-header" data-i18n="props.title"></div>
+      <div class="panel-header">
+        <span data-i18n="props.title"></span>
+        <button id="btn-properties-close" type="button" data-i18n="props.close" data-i18n-title="props.close"></button>
+      </div>
       <div class="prop-body">
         <p id="prop-empty" class="prop-message" data-i18n="props.empty"></p>
         <p id="prop-multi" class="prop-message" hidden></p>
@@ -69,10 +79,6 @@
           <div class="prop-field">
             <span class="prop-label" data-i18n="props.color"></span>
             <div class="prop-color"><input type="color" id="prop-color"><code id="prop-color-value"></code><button id="prop-color-reset" data-i18n="props.reset"></button></div>
-          </div>
-          <div class="prop-field">
-            <span class="prop-label" data-i18n="props.markers"></span>
-            <div id="prop-markers"></div>
           </div>
           <label class="prop-check"><input type="checkbox" id="prop-collapsed"><span data-i18n="props.collapsed"></span></label>
           <div class="prop-field" id="prop-position-row">
@@ -95,7 +101,18 @@
         </g>
       </svg>
       <textarea id="node-editor" spellcheck="false" rows="1"></textarea>
+      <input id="annotation-editor" type="text" autocomplete="off" spellcheck="false" hidden>
+      <button id="annotation-remove" type="button" data-i18n="dialog.remove" data-i18n-title="dialog.remove" hidden></button>
       <div id="drag-ghost"></div>
+      <!-- 選択トピックの近くに出る書式バー。1 つ以上選択していて、編集中・ドラッグ中・Esc 後でないときだけ表示する。複数選択中の塗り色・文字色は選択中のすべてに適用する -->
+      <div id="context-bar" role="toolbar" data-i18n-label="toolbar.contextLabel" hidden>
+        <button id="btn-style" type="button" class="tb-btn" data-i18n-title="props.fill" data-i18n-label="props.fill"><span id="context-swatch" class="ctx-swatch"></span></button>
+        <button id="ctx-color" type="button" class="tb-btn" data-icon="textColor" data-i18n-title="props.color" data-i18n-label="props.color"></button>
+        <span class="tb-sep" aria-hidden="true"></span>
+        <button type="button" class="tb-btn" data-proxy="btn-note" data-icon="note" data-i18n-title="toolbar.noteTitle" data-i18n-label="toolbar.note"></button>
+        <button type="button" class="tb-btn" data-proxy="btn-label" data-icon="label" data-i18n-title="toolbar.label" data-i18n-label="toolbar.label"></button>
+        <button type="button" class="tb-btn" data-proxy="btn-link" data-icon="link" data-i18n-title="toolbar.link" data-i18n-label="toolbar.link"></button>
+      </div>
     </div>
     <aside id="note-panel" hidden>
       <div class="note-header">
@@ -109,7 +126,11 @@
   <div id="statusbar" data-i18n="statusbar"></div>
 
   <div id="popover-style" class="popover" hidden></div>
-  <div id="popover-marker" class="popover" hidden></div>
+  <div id="popover-export" class="popover export-menu" role="menu" hidden>
+    <button id="btn-export-png" type="button" role="menuitem" data-i18n-title="toolbar.exportPngTitle">PNG</button>
+    <button id="btn-export-svg" type="button" role="menuitem" data-i18n-title="toolbar.exportSvgTitle">SVG</button>
+    <button id="btn-export-drawio" type="button" role="menuitem" data-i18n-title="toolbar.exportDrawioTitle">draw.io SVG</button>
+  </div>
 
   <div id="error-overlay" hidden>
     <div class="error-box">

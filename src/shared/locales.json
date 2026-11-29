@@ -1,6 +1,7 @@
 {
     "ja": {
         "pageTitle": "マインドマップ",
+        "dialog": { "save": "保存", "cancel": "キャンセル", "remove": "削除" },
         "toolbar": {
             "addChild": "子トピック",
             "addChildTitle": "子トピックを追加 (Tab)",
@@ -26,12 +27,16 @@
             "zoomInTitle": "拡大 (Ctrl+=)",
             "fit": "全体表示",
             "fitTitle": "全体を表示",
-            "exportPngTitle": "PNG として書き出し",
-            "exportSvgTitle": "SVG として書き出し",
+            "exportPngTitle": "PNG としてエクスポート",
+            "exportSvgTitle": "SVG としてエクスポート",
+            "exportDrawioTitle": "draw.io で編集できる SVG (.drawio.svg) としてエクスポート",
             "addFloating": "フリートピック",
             "addFloatingTitle": "フリートピックを追加 (背景をダブルクリック)",
             "properties": "プロパティ",
-            "propertiesTitle": "プロパティパネルの表示・非表示"
+            "propertiesTitle": "プロパティパネルの表示・非表示",
+            "export": "エクスポート", "contextLabel": "トピックの書式",
+            "ribbonLabel": "ツールバー", "historyLabel": "編集履歴", "zoomLabel": "表示倍率",
+            "boundary": "囲み枠", "relationship": "関連線", "summary": "要約", "label": "ラベル", "link": "リンク", "search": "検索", "searchNext": "次へ"
         },
         "layouts": {
             "mindmap": "マインドマップ",
@@ -82,6 +87,7 @@
         },
         "props": {
             "title": "プロパティ",
+            "close": "閉じる",
             "empty": "トピックを選択すると、ここでプロパティを編集できます。",
             "multi": "{0} 件選択中。最後に選択したトピックを表示しています。",
             "kind": "種類",
@@ -111,9 +117,10 @@
             "empty": "(空)",
             "floating": "フリートピック"
         },
-        "statusbar": "Tab: 子を追加 / Enter: 兄弟を追加 / Ctrl+Enter: 親を挿入 / 背景ダブルクリック: フリートピック / F2・Space・ダブルクリック: 編集 / Delete: 削除 / Ctrl+Delete: このトピックだけ削除 / + - * /: 展開・折りたたみ / Alt+上下: 並べ替え / Ctrl+クリック: 複数選択 / 空白へドラッグ: フリートピック化 / Ctrl+ホイール: ズーム",
+        "statusbar": "Tab: 子を追加 / Enter: 兄弟を追加 / Ctrl+Enter: 親を挿入 / 背景ドラッグ: 範囲選択 / Ctrl/Cmd+ドラッグ: 追加選択 / 中ボタン+ドラッグ: パン / 背景ダブルクリック: フリートピック / F2・Space: 編集 / Delete: 削除 / Ctrl+ホイール: ズーム",
         "errors": {
             "cannotLoad": "このファイルはマインドマップとして読み込めませんでした。",
+            "invalidLink": "リンクには http、https、または mailto の有効な URL を入力してください。",
             "openAsText": "テキストエディタで開く",
             "notObject": "ルートが JSON オブジェクトではありません。",
             "noRoot": "\"root\" トピックがありません。",
@@ -128,14 +135,22 @@
             "noExportData": "エクスポートするデータがありません。",
             "pngFilter": "PNG 画像",
             "svgFilter": "SVG 画像",
+            "drawioFilter": "draw.io SVG",
+            "overwriteConfirm": "{0} は既に存在します。上書きしますか?",
+            "overwrite": "上書き",
             "exportLabel": "エクスポート",
             "exported": "エクスポートしました: {0}",
             "mindmapFilter": "マインドマップ",
-            "createLabel": "作成"
+            "createLabel": "作成",
+            "newFilePrompt": "新しいマインドマップのファイル名を入力してください",
+            "newFileEmpty": "ファイル名を入力してください。",
+            "newFileInvalid": "ファイル名に使えない文字が含まれています。",
+            "newFileExists": "{0} は既に存在します。別の名前を入力してください。"
         }
     },
     "en": {
         "pageTitle": "Mind Map",
+        "dialog": { "save": "Save", "cancel": "Cancel", "remove": "Remove" },
         "toolbar": {
             "addChild": "Subtopic",
             "addChildTitle": "Add a subtopic (Tab)",
@@ -163,10 +178,14 @@
             "fitTitle": "Fit the whole map",
             "exportPngTitle": "Export as PNG",
             "exportSvgTitle": "Export as SVG",
+            "exportDrawioTitle": "Export as an SVG you can edit in draw.io (.drawio.svg)",
             "addFloating": "Floating Topic",
             "addFloatingTitle": "Add a floating topic (double-click the background)",
             "properties": "Properties",
-            "propertiesTitle": "Show or hide the properties panel"
+            "propertiesTitle": "Show or hide the properties panel",
+            "export": "Export", "contextLabel": "Topic format",
+            "ribbonLabel": "Toolbar", "historyLabel": "Undo and redo", "zoomLabel": "Zoom controls",
+            "boundary": "Boundary", "relationship": "Relationship", "summary": "Summary", "label": "Label", "link": "Link", "search": "Search", "searchNext": "Next"
         },
         "layouts": {
             "mindmap": "Mind Map",
@@ -217,6 +236,7 @@
         },
         "props": {
             "title": "Properties",
+            "close": "Close",
             "empty": "Select a topic to edit its properties here.",
             "multi": "{0} topics selected. Showing the topic you selected last.",
             "kind": "Type",
@@ -246,9 +266,10 @@
             "empty": "(Empty)",
             "floating": "Floating Topic"
         },
-        "statusbar": "Tab: subtopic / Enter: sibling / Ctrl+Enter: parent / Double-click background: floating topic / F2, Space, double-click: edit / Delete: delete / Ctrl+Delete: delete only this topic / + - * /: unfold and fold / Alt+Up/Down: reorder / Ctrl+click: multi-select / Drag to blank space: make floating / Ctrl+wheel: zoom",
+        "statusbar": "Tab: subtopic / Enter: sibling / Ctrl+Enter: parent / Drag background: select area / Ctrl/Cmd+drag: add selection / Middle-drag: pan / Double-click background: floating topic / F2, Space: edit / Delete: delete / Ctrl+wheel: zoom",
         "errors": {
             "cannotLoad": "This file couldn't be opened as a mind map.",
+            "invalidLink": "Enter a valid http, https, or mailto URL.",
             "openAsText": "Open in Text Editor",
             "notObject": "The top level isn't a JSON object.",
             "noRoot": "The \"root\" topic is missing.",
@@ -263,14 +284,22 @@
             "noExportData": "There is no data to export.",
             "pngFilter": "PNG image",
             "svgFilter": "SVG image",
+            "drawioFilter": "draw.io SVG",
+            "overwriteConfirm": "{0} already exists. Do you want to replace it?",
+            "overwrite": "Replace",
             "exportLabel": "Export",
             "exported": "Exported: {0}",
             "mindmapFilter": "Mind map",
-            "createLabel": "Create"
+            "createLabel": "Create",
+            "newFilePrompt": "Enter a name for the new mind map",
+            "newFileEmpty": "Enter a file name.",
+            "newFileInvalid": "The file name contains characters that are not allowed.",
+            "newFileExists": "{0} already exists. Enter a different name."
         }
     },
     "zh-cn": {
         "pageTitle": "思维导图",
+        "dialog": { "save": "保存", "cancel": "取消", "remove": "删除" },
         "toolbar": {
             "addChild": "子主题",
             "addChildTitle": "添加子主题 (Tab)",
@@ -298,10 +327,14 @@
             "fitTitle": "显示整个导图",
             "exportPngTitle": "导出为 PNG",
             "exportSvgTitle": "导出为 SVG",
+            "exportDrawioTitle": "导出为可在 draw.io 中编辑的 SVG (.drawio.svg)",
             "addFloating": "自由主题",
             "addFloatingTitle": "添加自由主题 (双击背景)",
             "properties": "属性",
-            "propertiesTitle": "显示或隐藏属性面板"
+            "propertiesTitle": "显示或隐藏属性面板",
+            "export": "导出", "contextLabel": "主题格式",
+            "ribbonLabel": "工具栏", "historyLabel": "撤销和重做", "zoomLabel": "缩放控制",
+            "boundary": "外框", "relationship": "关联线", "summary": "概要", "label": "标签", "link": "链接", "search": "搜索", "searchNext": "下一个"
         },
         "layouts": {
             "mindmap": "思维导图",
@@ -352,6 +385,7 @@
         },
         "props": {
             "title": "属性",
+            "close": "关闭",
             "empty": "选择一个主题即可在此编辑其属性。",
             "multi": "已选择 {0} 个主题。显示最后选择的主题。",
             "kind": "类型",
@@ -381,9 +415,10 @@
             "empty": "(空)",
             "floating": "自由主题"
         },
-        "statusbar": "Tab: 子主题 / Enter: 同级主题 / Ctrl+Enter: 父主题 / 双击背景: 自由主题 / F2、Space、双击: 编辑 / Delete: 删除 / Ctrl+Delete: 仅删除此主题 / + - * /: 展开和折叠 / Alt+上下: 调整顺序 / Ctrl+单击: 多选 / 拖到空白处: 变为自由主题 / Ctrl+滚轮: 缩放",
+        "statusbar": "Tab: 子主题 / Enter: 同级主题 / Ctrl+Enter: 父主题 / 拖动背景: 框选 / Ctrl/Cmd+拖动: 添加选择 / 中键拖动: 平移 / 双击背景: 自由主题 / F2、Space: 编辑 / Delete: 删除 / Ctrl+滚轮: 缩放",
         "errors": {
             "cannotLoad": "无法将此文件作为思维导图打开。",
+            "invalidLink": "请输入有效的 http、https 或 mailto URL。",
             "openAsText": "在文本编辑器中打开",
             "notObject": "顶层不是 JSON 对象。",
             "noRoot": "缺少 \"root\" 主题。",
@@ -398,14 +433,22 @@
             "noExportData": "没有可导出的数据。",
             "pngFilter": "PNG 图像",
             "svgFilter": "SVG 图像",
+            "drawioFilter": "draw.io SVG",
+            "overwriteConfirm": "{0} 已存在。要替换吗?",
+            "overwrite": "替换",
             "exportLabel": "导出",
             "exported": "已导出: {0}",
             "mindmapFilter": "思维导图",
-            "createLabel": "创建"
+            "createLabel": "创建",
+            "newFilePrompt": "输入新思维导图的文件名",
+            "newFileEmpty": "请输入文件名。",
+            "newFileInvalid": "文件名包含不允许使用的字符。",
+            "newFileExists": "{0} 已存在。请输入其他名称。"
         }
     },
     "ko": {
         "pageTitle": "마인드맵",
+        "dialog": { "save": "저장", "cancel": "취소", "remove": "삭제" },
         "toolbar": {
             "addChild": "하위 토픽",
             "addChildTitle": "하위 토픽 추가 (Tab)",
@@ -433,10 +476,14 @@
             "fitTitle": "맵 전체 보기",
             "exportPngTitle": "PNG로 내보내기",
             "exportSvgTitle": "SVG로 내보내기",
+            "exportDrawioTitle": "draw.io에서 편집할 수 있는 SVG(.drawio.svg)로 내보내기",
             "addFloating": "자유 토픽",
             "addFloatingTitle": "자유 토픽 추가 (배경 더블클릭)",
             "properties": "속성",
-            "propertiesTitle": "속성 패널 표시 또는 숨기기"
+            "propertiesTitle": "속성 패널 표시 또는 숨기기",
+            "export": "내보내기", "contextLabel": "토픽 서식",
+            "ribbonLabel": "도구 모음", "historyLabel": "실행 취소 및 다시 실행", "zoomLabel": "확대/축소",
+            "boundary": "경계", "relationship": "연결선", "summary": "요약", "label": "레이블", "link": "링크", "search": "검색", "searchNext": "다음"
         },
         "layouts": {
             "mindmap": "마인드맵",
@@ -487,6 +534,7 @@
         },
         "props": {
             "title": "속성",
+            "close": "닫기",
             "empty": "토픽을 선택하면 여기에서 속성을 편집할 수 있습니다.",
             "multi": "{0}개 토픽 선택됨. 마지막으로 선택한 토픽을 표시합니다.",
             "kind": "종류",
@@ -516,9 +564,10 @@
             "empty": "(비어 있음)",
             "floating": "자유 토픽"
         },
-        "statusbar": "Tab: 하위 토픽 / Enter: 형제 토픽 / Ctrl+Enter: 상위 토픽 / 배경 더블클릭: 자유 토픽 / F2, Space, 더블클릭: 편집 / Delete: 삭제 / Ctrl+Delete: 이 토픽만 삭제 / + - * /: 펼치기와 접기 / Alt+위/아래: 순서 변경 / Ctrl+클릭: 다중 선택 / 빈 곳으로 드래그: 자유 토픽으로 / Ctrl+휠: 확대/축소",
+        "statusbar": "Tab: 하위 토픽 / Enter: 형제 토픽 / Ctrl+Enter: 상위 토픽 / 배경 드래그: 영역 선택 / Ctrl/Cmd+드래그: 선택 추가 / 가운데 버튼+드래그: 이동 / 배경 더블클릭: 자유 토픽 / F2, Space: 편집 / Delete: 삭제 / Ctrl+휠: 확대/축소",
         "errors": {
             "cannotLoad": "이 파일을 마인드맵으로 열 수 없습니다.",
+            "invalidLink": "유효한 http, https 또는 mailto URL을 입력하세요.",
             "openAsText": "텍스트 편집기에서 열기",
             "notObject": "최상위가 JSON 객체가 아닙니다.",
             "noRoot": "\"root\" 토픽이 없습니다.",
@@ -533,14 +582,22 @@
             "noExportData": "내보낼 데이터가 없습니다.",
             "pngFilter": "PNG 이미지",
             "svgFilter": "SVG 이미지",
+            "drawioFilter": "draw.io SVG",
+            "overwriteConfirm": "{0}이(가) 이미 있습니다. 바꾸시겠습니까?",
+            "overwrite": "바꾸기",
             "exportLabel": "내보내기",
             "exported": "내보냈습니다: {0}",
             "mindmapFilter": "마인드맵",
-            "createLabel": "만들기"
+            "createLabel": "만들기",
+            "newFilePrompt": "새 마인드맵의 파일 이름을 입력하세요",
+            "newFileEmpty": "파일 이름을 입력하세요.",
+            "newFileInvalid": "파일 이름에 사용할 수 없는 문자가 포함되어 있습니다.",
+            "newFileExists": "{0}이(가) 이미 있습니다. 다른 이름을 입력하세요."
         }
     },
     "fr": {
         "pageTitle": "Carte mentale",
+        "dialog": { "save": "Enregistrer", "cancel": "Annuler", "remove": "Supprimer" },
         "toolbar": {
             "addChild": "Sous-sujet",
             "addChildTitle": "Ajouter un sous-sujet (Tab)",
@@ -568,10 +625,14 @@
             "fitTitle": "Afficher toute la carte",
             "exportPngTitle": "Exporter en PNG",
             "exportSvgTitle": "Exporter en SVG",
+            "exportDrawioTitle": "Exporter en SVG modifiable dans draw.io (.drawio.svg)",
             "addFloating": "Sujet flottant",
             "addFloatingTitle": "Ajouter un sujet flottant (double-clic sur le fond)",
             "properties": "Propriétés",
-            "propertiesTitle": "Afficher ou masquer le panneau des propriétés"
+            "propertiesTitle": "Afficher ou masquer le panneau des propriétés",
+            "export": "Exporter", "contextLabel": "Format du sujet",
+            "ribbonLabel": "Barre d'outils", "historyLabel": "Annuler et rétablir", "zoomLabel": "Commandes de zoom",
+            "boundary": "Encadré", "relationship": "Relation", "summary": "Résumé", "label": "Étiquette", "link": "Lien", "search": "Rechercher", "searchNext": "Suivant"
         },
         "layouts": {
             "mindmap": "Carte mentale",
@@ -622,6 +683,7 @@
         },
         "props": {
             "title": "Propriétés",
+            "close": "Fermer",
             "empty": "Sélectionnez un sujet pour modifier ses propriétés ici.",
             "multi": "{0} sujets sélectionnés. Affichage du dernier sujet sélectionné.",
             "kind": "Type",
@@ -651,9 +713,10 @@
             "empty": "(Vide)",
             "floating": "Sujet flottant"
         },
-        "statusbar": "Tab : sous-sujet / Entrée : même niveau / Ctrl+Entrée : parent / Double-clic sur le fond : sujet flottant / F2, Espace, double-clic : modifier / Suppr : supprimer / Ctrl+Suppr : supprimer ce sujet seulement / + - * / : déplier et replier / Alt+Haut/Bas : réordonner / Ctrl+clic : sélection multiple / Glisser vers un espace vide : rendre flottant / Ctrl+molette : zoom",
+        "statusbar": "Tab : sous-sujet / Entrée : même niveau / Ctrl+Entrée : parent / Glisser le fond : sélectionner une zone / Ctrl/Cmd+glisser : ajouter / Bouton molette+glisser : déplacer / Double-clic sur le fond : sujet flottant / F2, Espace : modifier / Suppr : supprimer / Ctrl+molette : zoom",
         "errors": {
             "cannotLoad": "Impossible d'ouvrir ce fichier en tant que carte mentale.",
+            "invalidLink": "Saisissez une URL http, https ou mailto valide.",
             "openAsText": "Ouvrir dans l'éditeur de texte",
             "notObject": "Le niveau supérieur n'est pas un objet JSON.",
             "noRoot": "Le sujet \"root\" est manquant.",
@@ -668,14 +731,22 @@
             "noExportData": "Aucune donnée à exporter.",
             "pngFilter": "Image PNG",
             "svgFilter": "Image SVG",
+            "drawioFilter": "draw.io SVG",
+            "overwriteConfirm": "{0} existe déjà. Voulez-vous le remplacer ?",
+            "overwrite": "Remplacer",
             "exportLabel": "Exporter",
             "exported": "Exporté : {0}",
             "mindmapFilter": "Carte mentale",
-            "createLabel": "Créer"
+            "createLabel": "Créer",
+            "newFilePrompt": "Saisissez un nom pour la nouvelle carte mentale",
+            "newFileEmpty": "Saisissez un nom de fichier.",
+            "newFileInvalid": "Le nom de fichier contient des caractères non autorisés.",
+            "newFileExists": "{0} existe déjà. Saisissez un autre nom."
         }
     },
     "de": {
         "pageTitle": "Mindmap",
+        "dialog": { "save": "Speichern", "cancel": "Abbrechen", "remove": "Entfernen" },
         "toolbar": {
             "addChild": "Unterthema",
             "addChildTitle": "Unterthema hinzufügen (Tab)",
@@ -703,10 +774,14 @@
             "fitTitle": "Gesamte Mindmap anzeigen",
             "exportPngTitle": "Als PNG exportieren",
             "exportSvgTitle": "Als SVG exportieren",
+            "exportDrawioTitle": "Als in draw.io bearbeitbares SVG (.drawio.svg) exportieren",
             "addFloating": "Freies Thema",
             "addFloatingTitle": "Freies Thema hinzufügen (Hintergrund doppelklicken)",
             "properties": "Eigenschaften",
-            "propertiesTitle": "Eigenschaftenbereich ein- oder ausblenden"
+            "propertiesTitle": "Eigenschaftenbereich ein- oder ausblenden",
+            "export": "Exportieren", "contextLabel": "Themenformat",
+            "ribbonLabel": "Symbolleiste", "historyLabel": "Rückgängig und Wiederholen", "zoomLabel": "Zoomsteuerung",
+            "boundary": "Rahmen", "relationship": "Verbindung", "summary": "Zusammenfassung", "label": "Label", "link": "Link", "search": "Suche", "searchNext": "Weiter"
         },
         "layouts": {
             "mindmap": "Mindmap",
@@ -757,6 +832,7 @@
         },
         "props": {
             "title": "Eigenschaften",
+            "close": "Schließen",
             "empty": "Wählen Sie ein Thema aus, um seine Eigenschaften hier zu bearbeiten.",
             "multi": "{0} Themen ausgewählt. Das zuletzt ausgewählte Thema wird angezeigt.",
             "kind": "Typ",
@@ -786,9 +862,10 @@
             "empty": "(Leer)",
             "floating": "Freies Thema"
         },
-        "statusbar": "Tab: Unterthema / Eingabe: gleiche Ebene / Strg+Eingabe: übergeordnet / Hintergrund doppelklicken: freies Thema / F2, Leertaste, Doppelklick: bearbeiten / Entf: löschen / Strg+Entf: nur dieses Thema löschen / + - * /: auf- und zuklappen / Alt+Auf/Ab: umsortieren / Strg+Klick: Mehrfachauswahl / In freien Bereich ziehen: freies Thema / Strg+Mausrad: Zoom",
+        "statusbar": "Tab: Unterthema / Eingabe: gleiche Ebene / Strg+Eingabe: übergeordnet / Hintergrund ziehen: Bereich wählen / Strg/Cmd+ziehen: Auswahl ergänzen / Mittelklick+ziehen: verschieben / Hintergrund doppelklicken: freies Thema / F2, Leertaste: bearbeiten / Entf: löschen / Strg+Mausrad: Zoom",
         "errors": {
             "cannotLoad": "Diese Datei kann nicht als Mindmap geöffnet werden.",
+            "invalidLink": "Geben Sie eine gültige http-, https- oder mailto-URL ein.",
             "openAsText": "Im Texteditor öffnen",
             "notObject": "Die oberste Ebene ist kein JSON-Objekt.",
             "noRoot": "Das Thema \"root\" fehlt.",
@@ -803,14 +880,22 @@
             "noExportData": "Es gibt keine Daten zum Exportieren.",
             "pngFilter": "PNG-Bild",
             "svgFilter": "SVG-Bild",
+            "drawioFilter": "draw.io SVG",
+            "overwriteConfirm": "{0} ist bereits vorhanden. Möchten Sie die Datei ersetzen?",
+            "overwrite": "Ersetzen",
             "exportLabel": "Exportieren",
             "exported": "Exportiert: {0}",
             "mindmapFilter": "Mindmap",
-            "createLabel": "Erstellen"
+            "createLabel": "Erstellen",
+            "newFilePrompt": "Geben Sie einen Namen für die neue Mindmap ein",
+            "newFileEmpty": "Geben Sie einen Dateinamen ein.",
+            "newFileInvalid": "Der Dateiname enthält nicht zulässige Zeichen.",
+            "newFileExists": "{0} ist bereits vorhanden. Geben Sie einen anderen Namen ein."
         }
     },
     "es": {
         "pageTitle": "Mapa mental",
+        "dialog": { "save": "Guardar", "cancel": "Cancelar", "remove": "Eliminar" },
         "toolbar": {
             "addChild": "Subtema",
             "addChildTitle": "Agregar un subtema (Tab)",
@@ -838,10 +923,14 @@
             "fitTitle": "Mostrar todo el mapa",
             "exportPngTitle": "Exportar como PNG",
             "exportSvgTitle": "Exportar como SVG",
+            "exportDrawioTitle": "Exportar como SVG editable en draw.io (.drawio.svg)",
             "addFloating": "Tema flotante",
             "addFloatingTitle": "Agregar un tema flotante (doble clic en el fondo)",
             "properties": "Propiedades",
-            "propertiesTitle": "Mostrar u ocultar el panel de propiedades"
+            "propertiesTitle": "Mostrar u ocultar el panel de propiedades",
+            "export": "Exportar", "contextLabel": "Formato del tema",
+            "ribbonLabel": "Barra de herramientas", "historyLabel": "Deshacer y rehacer", "zoomLabel": "Controles de zoom",
+            "boundary": "Marco", "relationship": "Relación", "summary": "Resumen", "label": "Etiqueta", "link": "Enlace", "search": "Buscar", "searchNext": "Siguiente"
         },
         "layouts": {
             "mindmap": "Mapa mental",
@@ -892,6 +981,7 @@
         },
         "props": {
             "title": "Propiedades",
+            "close": "Cerrar",
             "empty": "Seleccione un tema para editar sus propiedades aquí.",
             "multi": "{0} temas seleccionados. Se muestra el último tema seleccionado.",
             "kind": "Tipo",
@@ -921,9 +1011,10 @@
             "empty": "(Vacío)",
             "floating": "Tema flotante"
         },
-        "statusbar": "Tab: subtema / Entrar: mismo nivel / Ctrl+Entrar: tema principal / Doble clic en el fondo: tema flotante / F2, Espacio, doble clic: editar / Supr: eliminar / Ctrl+Supr: eliminar solo este tema / + - * /: expandir y contraer / Alt+Arriba/Abajo: reordenar / Ctrl+clic: selección múltiple / Arrastrar a un espacio vacío: hacer flotante / Ctrl+rueda: zoom",
+        "statusbar": "Tab: subtema / Entrar: mismo nivel / Ctrl+Entrar: tema principal / Arrastrar el fondo: seleccionar área / Ctrl/Cmd+arrastrar: añadir selección / Clic central+arrastrar: mover / Doble clic en el fondo: tema flotante / F2, Espacio: editar / Supr: eliminar / Ctrl+rueda: zoom",
         "errors": {
             "cannotLoad": "No se puede abrir este archivo como mapa mental.",
+            "invalidLink": "Introduzca una URL http, https o mailto válida.",
             "openAsText": "Abrir en el editor de texto",
             "notObject": "El nivel superior no es un objeto JSON.",
             "noRoot": "Falta el tema \"root\".",
@@ -938,10 +1029,17 @@
             "noExportData": "No hay datos para exportar.",
             "pngFilter": "Imagen PNG",
             "svgFilter": "Imagen SVG",
+            "drawioFilter": "draw.io SVG",
+            "overwriteConfirm": "{0} ya existe. ¿Desea reemplazarlo?",
+            "overwrite": "Reemplazar",
             "exportLabel": "Exportar",
             "exported": "Exportado: {0}",
             "mindmapFilter": "Mapa mental",
-            "createLabel": "Crear"
+            "createLabel": "Crear",
+            "newFilePrompt": "Escriba un nombre para el nuevo mapa mental",
+            "newFileEmpty": "Escriba un nombre de archivo.",
+            "newFileInvalid": "El nombre de archivo contiene caracteres no permitidos.",
+            "newFileExists": "{0} ya existe. Escriba otro nombre."
         }
     }
 }

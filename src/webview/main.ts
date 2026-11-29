@@ -1,9 +1,9 @@
 /**
  * @fileoverview マインドマップエディタの Webview 側。SVG による描画、レイアウト計算、キーボード・マウス操作、
- * メモ、スタイル、マーカー、クリップボード、画像書き出しを担当する。
+ * メモ、スタイル、囲み枠・要約・関連線、検索、クリップボード、画像書き出しと注釈の直接編集を担当する。
  * 操作体系（キー割り当て、トピック追加ボタン、複数選択、編集開始時のカーソル位置）は XMind に合わせる。
  * 表示言語: Host が html 要素の lang 属性に入れた言語の辞書（shared/messages）で、HTML の data-i18n 要素と
- *           スクリプトが作る文言（テーマ名、マーカー名、ポップオーバー、新規トピックの既定テキスト、エラー）を表示する。
+ *           スクリプトが作る文言（テーマ名、ポップオーバー、新規トピックの既定テキスト、エラー）を表示する。
  *
  * 実行境界: Webview（esbuild で dist/webview.js へ IIFE としてバンドルし、media/index.html から nonce 付きで読み込む）。
  * 主要な入出力: Host からの update（文書テキスト）を受けて描画し、操作ごとに edit（文書全体のテキスト）を送る。
@@ -14,17 +14,22 @@
 import {
     LAYOUTS,
     type LayoutId,
+    type MapAnnotation,
+    type MapRelationship,
     type MindmapDoc,
     type ThemeId,
     type Topic,
     type TopicStyle,
     MindmapFormatError,
     cloneWithNewIds,
+    collectTopicIdsWithDescendants,
     countDescendants,
     createDefaultDoc,
     insertParentTopic,
     isThemeId,
+    isSafeLink,
     newNode,
+    genId,
     normalizeDoc,
     normalizeLineEndings,
     parseOutline,
@@ -33,7 +38,12 @@ import {
     setCollapsedDeep,
     toOutline
 } from '../shared/model';
+import { THEMES, contrastText, type Theme } from '../shared/themes';
+import { boundaryOverhang, nestedInset, NO_OVERHANG, orgRowDrop, stackSiblings, subtreeOverhang, type Overhang } from './boundary-spacing';
+import { relationshipRouteGeometries, summaryBracketGeometry, type RelationshipRouteGeometry, type RelationshipTopic } from './annotation-geometry';
 import { format, getMessages, type Messages } from '../shared/messages';
+import { buildDrawioModel, embedDrawioModel, pathPoints, type DrawioEdge, type DrawioVertex } from '../shared/drawio';
+import { siblingDropZone, siblingSlot } from './drag-geometry';
 import type { HostToWebviewMessage, WebviewToHostMessage } from '../shared/protocol';
 
 /** Webview が vscode.setState で保存する状態。Webview の再生成後も復元する。 */
@@ -81,30 +91,6 @@ interface LevelStyle {
     radius: number;
 }
 
-/** テーマの配色。表示名は文言辞書の themes から引く。 */
-interface Theme {
-    /** キャンバスの背景色。 */
-    background: string;
-    /** 中心トピックの塗り色。 */
-    rootFill: string;
-    /** 中心トピックの文字色。 */
-    rootText: string;
-    /** 主トピックの塗り色。null の場合は枝の色で塗る。 */
-    mainFill: string | null;
-    /** 主トピックの文字色。 */
-    mainText: string;
-    /** 主トピックの枠線色。 */
-    mainStroke: string;
-    /** サブトピックの文字色。 */
-    subText: string;
-    /** 既定の枝の色。 */
-    line: string;
-    /** 主トピックごとに順番に割り当てる枝の色。null の場合は line を使う。 */
-    branchColors: string[] | null;
-    /** 選択枠とドロップ表示の色。 */
-    selection: string;
-}
-
 /** トピックの描画色。 */
 interface NodeColors {
     /** 塗り色。 */
@@ -144,11 +130,7 @@ interface NodeLayout {
     textW: number;
     /** テキスト全体の高さ（px）。 */
     textH: number;
-    /** 表示する既知のマーカー ID。 */
-    markers: string[];
-    /** マーカー列の幅（px）。 */
-    markersW: number;
-    /** マーカー・テキスト・メモアイコンを並べた幅（px）。 */
+    /** テキストとメモアイコンを並べた幅（px）。 */
     contentW: number;
     /** トピックの幅（px）。 */
     w: number;
@@ -199,6 +181,32 @@ interface EditingState {
     draftSynced: boolean;
 }
 
+/** キャンバス上で注釈を編集中の状態。表示位置を保ったまま保存・取消・削除を行う。 */
+interface AnnotationEditingState {
+    /** 入力欄を置くマップ座標。 */
+    anchor: Point;
+    /** 空欄時のカーソル配置と入力欄の配置基準。 */
+    align: 'start' | 'middle';
+    /** クリックされた既存 SVG テキスト。描画更新後は切り離されるため、常に接続状態を確認する。 */
+    textTarget: SVGTextElement | null;
+    /** クリック位置の画面 X 座標。既存文言内のカーソル位置を決める。 */
+    clickX: number | null;
+    /** 入力を文書へ反映する処理。検証に失敗した場合は false を返す。 */
+    save: (text: string) => boolean;
+    /** 既存項目の場合だけ設定される削除処理。 */
+    remove: (() => void) | null;
+}
+
+/** 注釈入力欄の配置基準。SVG テキストがある場合はその画面上の矩形も使う。 */
+interface AnnotationEditorAnchor {
+    /** SVG 文書座標上の基準点。 */
+    point: Point;
+    /** 文言を左寄せまたは中央寄せにする。 */
+    align: 'start' | 'middle';
+    /** 既存文言の SVG 要素。クリック位置にカーソルを置くために使う。 */
+    textTarget: SVGTextElement | null;
+}
+
 /** 直前にコピー・切り取りしたトピック。テキストが一致する貼り付けでは構造ごと複製する。 */
 interface ClipboardEntry {
     /** クリップボードへ書いたテキスト。 */
@@ -230,6 +238,24 @@ interface PanPointer {
     pointerId: number;
 }
 
+/** 背景の左ドラッグによる範囲選択。座標は文書座標で、5px 以上動いた場合だけ範囲として確定する。 */
+interface MarqueePointer {
+    mode: 'marquee';
+    /** 押下位置の文書座標。 */
+    start: Point;
+    /** 現在位置の文書座標。 */
+    end: Point;
+    /** 押下位置の画面 X 座標。 */
+    startClientX: number;
+    /** 押下位置の画面 Y 座標。 */
+    startClientY: number;
+    /** ドラッグしきい値を超えたか。 */
+    dragging: boolean;
+    pointerId: number;
+    /** Ctrl / Cmd を押している場合は既存選択へ追加する。 */
+    additive: boolean;
+}
+
 /** トピック上で押下した後の状態。しきい値を超えて動かすとドラッグになる。 */
 interface NodePointer {
     /** 操作の種類。 */
@@ -244,6 +270,11 @@ interface NodePointer {
     dragging: boolean;
     /** 現在のドロップ先。 */
     target: DropTarget | null;
+    /**
+     * ドロップ先はないが、兄弟の列の範囲内にいるか。true ならドロップしても何もしない（フリートピックにしない）。
+     * 兄弟のいないトピックを列の範囲内で上下に動かしたときに使う。
+     */
+    stay: boolean;
     /** 操作中のポインタ ID。 */
     pointerId: number;
 }
@@ -283,6 +314,12 @@ interface Bounds {
     h: number;
 }
 
+/**
+ * 関連線の描画位置と、Fit・書き出しが使う外接矩形。経路の計算結果（annotation-geometry.ts）をそのまま使う。
+ * path は絶対座標の M・L 命令だけで作られ、draw.io の経由点への変換（pathPoints）で読める。
+ */
+type RelationshipRoute = RelationshipRouteGeometry;
+
 /** VS Code の Webview API。 */
 const vscode = acquireVsCodeApi();
 /** 表示言語の文言辞書。Host が html 要素の lang 属性に入れた言語で選び、未対応・未指定なら英語。 */
@@ -307,14 +344,14 @@ const ROOT_H_GAP = 64;
 const H_GAP = 40;
 /** 兄弟の縦の間隔（px）。 */
 const V_GAP = 12;
+/** 囲み枠の外周とトピックの縁の距離（px）。drawAnnotations が描く矩形（対象の範囲 ± 12）と同じ値にする。 */
+const BOUNDARY_PADDING = 12;
+/** 囲み枠のラベルが枠の上辺より上に出る高さ（px）。ラベルの中心は範囲の上端 - 22、文字の高さは 16 のため 30 - 12。 */
+const BOUNDARY_LABEL_EXTENT = 18;
 /** 組織図での兄弟の横の間隔（px）。 */
 const ORG_H_GAP = 22;
 /** 組織図での親子の縦の間隔（px）。 */
 const ORG_V_GAP = 46;
-/** マーカーの大きさ（px）。 */
-const MARKER_SIZE = 16;
-/** マーカー同士・テキストとの間隔（px）。 */
-const MARKER_GAP = 4;
 /** メモアイコンの大きさ（px）。 */
 const NOTE_ICON_SIZE = 14;
 /** 折りたたみトグルの半径（px）。 */
@@ -331,6 +368,11 @@ const DOUBLE_CLICK_MS = 400;
 const NOTE_DEBOUNCE_MS = 600;
 /** 書き出し画像の余白（px）。 */
 const EXPORT_MARGIN = 40;
+/** ノード本文より読める大きさを保つラベル文字サイズの範囲（px）。 */
+const TOPIC_LABEL_MIN_FONT_SIZE = 18;
+const TOPIC_LABEL_MAX_FONT_SIZE = 20;
+/** ノード上端とラベル文字の間隔（px）。 */
+const TOPIC_LABEL_GAP = 9;
 /**
  * トピック追加ボタン（XMind の Add Topic Button）の半径（px）。
  * 兄弟用ボタンの中心をトピックの縁に置いたとき、兄弟の間隔（V_GAP = 12）と組織図の横の間隔（ORG_H_GAP = 22）に収まる大きさにする。
@@ -349,113 +391,12 @@ const LEVEL_STYLES: LevelStyle[] = [
     { fontSize: 13, fontWeight: 400, padX: 6, padY: 5, radius: 4 }
 ];
 
-/** テーマごとの配色。キーは shared の THEME_IDS と一致させる。 */
-const THEMES: Record<ThemeId, Theme> = {
-    classic: {
-        background: '#ffffff',
-        rootFill: '#2f5bd3',
-        rootText: '#ffffff',
-        mainFill: '#e8eefc',
-        mainText: '#1c2950',
-        mainStroke: '#2f5bd3',
-        subText: '#2a2a2a',
-        line: '#5f7fd6',
-        branchColors: null,
-        selection: '#f59e0b'
-    },
-    rainbow: {
-        background: '#fbfbfd',
-        rootFill: '#2d2f3a',
-        rootText: '#ffffff',
-        mainFill: null,
-        mainText: '#ffffff',
-        mainStroke: 'none',
-        subText: '#2a2a2a',
-        line: '#888888',
-        branchColors: ['#e5534b', '#f08c2e', '#d4a40c', '#3fae5a', '#2b9ac8', '#5a6fd6', '#9a5bc4'],
-        selection: '#2b9ac8'
-    },
-    business: {
-        background: '#f6f5f2',
-        rootFill: '#1f3a5f',
-        rootText: '#ffffff',
-        mainFill: '#ffffff',
-        mainText: '#1f3a5f',
-        mainStroke: '#1f3a5f',
-        subText: '#333333',
-        line: '#6b7c93',
-        branchColors: null,
-        selection: '#d9480f'
-    },
-    dark: {
-        background: '#1f2128',
-        rootFill: '#f2b134',
-        rootText: '#1f2128',
-        mainFill: '#2f3340',
-        mainText: '#e8e8ea',
-        mainStroke: '#f2b134',
-        subText: '#d6d6da',
-        line: '#8d93a8',
-        branchColors: null,
-        selection: '#4fc3f7'
-    }
-};
-
 /** スタイルのポップオーバーに並べる色。小文字の `#rrggbb` で持ち、現在値との比較も小文字で行う。 */
 const SWATCHES = [
     '#ffffff', '#f2f2f2', '#bfbfbf', '#595959', '#1a1a1a',
     '#fde2e1', '#ffe8cc', '#fff3bf', '#d3f9d8', '#d0ebff', '#e5dbff',
     '#e03131', '#f08c00', '#f2c200', '#2f9e44', '#1971c2', '#7048e8'
 ];
-
-/** 優先度 1 から 6 のマーカー色。XMind の Ctrl+1 から Ctrl+6 に対応させるため 6 段階持つ。 */
-const PRIORITY_COLORS = ['#e53935', '#fb8c00', '#1e88e5', '#43a047', '#8e24aa', '#6d4c41'];
-/** Ctrl+数字で付けられる優先度の最大値。 */
-const MAX_PRIORITY = PRIORITY_COLORS.length;
-/**
- * マーカーの表示名を返す。優先度は番号を埋め込み、それ以外は ID をキーに辞書から引く。
- * @param id - マーカー ID（`グループ-値` 形式）。
- * @returns 表示名。辞書にない ID は ID をそのまま返す。
- */
-function markerLabel(id: string): string {
-    if (id.startsWith('priority-')) {
-        return format(M.markers.priority, id.slice('priority-'.length));
-    }
-    const labels = M.markers as Record<string, string>;
-    return labels[id] || id;
-}
-
-/** 既知のマーカー。ID は `グループ-値` 形式で、並び順は保存時の並び順にもなる。表示名は表示言語に合わせる。 */
-const MARKER_DEFS = [
-    { id: 'priority-1', label: markerLabel('priority-1') },
-    { id: 'priority-2', label: markerLabel('priority-2') },
-    { id: 'priority-3', label: markerLabel('priority-3') },
-    { id: 'priority-4', label: markerLabel('priority-4') },
-    { id: 'priority-5', label: markerLabel('priority-5') },
-    { id: 'priority-6', label: markerLabel('priority-6') },
-    { id: 'task-0', label: markerLabel('task-0') },
-    { id: 'task-50', label: markerLabel('task-50') },
-    { id: 'task-100', label: markerLabel('task-100') },
-    { id: 'flag-red', label: markerLabel('flag-red') },
-    { id: 'flag-orange', label: markerLabel('flag-orange') },
-    { id: 'flag-green', label: markerLabel('flag-green') },
-    { id: 'flag-blue', label: markerLabel('flag-blue') },
-    { id: 'star-yellow', label: markerLabel('star-yellow') },
-    { id: 'star-red', label: markerLabel('star-red') },
-    { id: 'star-blue', label: markerLabel('star-blue') }
-];
-/** マーカーのグループ名。ポップオーバーの見出しに使う。 */
-const MARKER_GROUP_LABELS: Record<string, string> = M.markerGroups;
-/** 旗と星のマーカー色。 */
-const MARKER_COLORS: Record<string, string> = {
-    red: '#e53935',
-    orange: '#fb8c00',
-    green: '#43a047',
-    blue: '#1e88e5',
-    yellow: '#fbc02d'
-};
-/** 描画対象とするマーカー ID。未知の ID は保存時に保持するが描画しない。 */
-const KNOWN_MARKERS = new Set(MARKER_DEFS.map((m) => m.id));
 
 // ------------------------------------------------------------------
 // DOM
@@ -487,6 +428,10 @@ const nodesLayer = $<SVGGElement>('layer-nodes');
 const overlayLayer = $<SVGGElement>('layer-overlay');
 /** トピックのテキスト編集欄。 */
 const editorEl = $<HTMLTextAreaElement>('node-editor');
+/** 表示中のラベルや注釈の位置に重ねる一行入力欄。 */
+const annotationEditorEl = $<HTMLInputElement>('annotation-editor');
+/** 既存注釈を取り除く操作。 */
+const annotationRemoveEl = $<HTMLButtonElement>('annotation-remove');
 /** ドラッグ中に表示するトピック名。 */
 const ghostEl = $('drag-ghost');
 /** メモパネル。 */
@@ -497,8 +442,6 @@ const noteText = $<HTMLTextAreaElement>('note-text');
 const noteTitle = $('note-title');
 /** スタイルのポップオーバー。 */
 const stylePopover = $('popover-style');
-/** マーカーのポップオーバー。 */
-const markerPopover = $('popover-marker');
 /** 読み込み失敗時のオーバーレイ。 */
 const errorOverlay = $('error-overlay');
 /** 読み込み失敗の理由。 */
@@ -509,6 +452,8 @@ const zoomLabel = $('zoom-label');
 const selLayout = $<HTMLSelectElement>('sel-layout');
 /** テーマの選択欄。 */
 const selTheme = $<HTMLSelectElement>('sel-theme');
+/** 検索欄。 */
+const searchInput = $<HTMLInputElement>('search-input');
 
 /** テキスト幅の計測用コンテキスト。 */
 const measureCtx = document.createElement('canvas').getContext('2d')!;
@@ -522,16 +467,39 @@ let doc: MindmapDoc | null = null;
 let lastText: string | null = null;
 /** トピック ID から木構造上の位置への対応。render のたびに作り直す。 */
 let index = new Map<string, IndexEntry>();
+
+/**
+ * relationshipRoutes の直前の結果。layout（render ごとに作り直す）と関連線の配列が同じで、配列の長さも同じ場合にだけ使う。
+ * 編集欄の位置を求めるときの下書きを含む配列は毎回別の配列になるため、使い回されない。
+ */
+let relationshipRouteCache: {
+    /** 計算に使ったレイアウト。 */
+    layout: Map<string, NodeLayout>;
+    /** 計算に使った関連線の配列。 */
+    items: MapRelationship[];
+    /** 計算時の配列の長さ。配列への追加・削除を同じ配列のまま行った場合に使い回さないため。 */
+    length: number;
+    /** 計算結果。 */
+    routes: Array<RelationshipRoute | null>;
+} | null = null;
 /** 表示中トピック ID から配置情報への対応。 */
 let layout = new Map<string, NodeLayout>();
 /** 選択中のトピック ID。複数選択時は最後に操作したトピック（主選択）を指す。 */
 let selectedId: string | null = null;
 /** 主選択以外に追加で選択しているトピック ID（Ctrl / Shift+クリック、Ctrl+A など）。 */
 let extraSelected = new Set<string>();
+/** 関連線モードで、クリック先を待っている始点トピック ID。 */
+let relationshipSourceId: string | null = null;
+/** 関連線の作成中に表示する仮線。選択表示の再描画後は次のポインター移動で作り直す。 */
+let relationshipPreviewLine: SVGPathElement | null = null;
+/** 関連線の作成中に強調表示している終点トピック ID。 */
+let relationshipHoverId: string | null = null;
 /** Esc でトピック追加ボタンを隠したか。選択が変わると再表示する（XMind と同じ）。 */
 let addButtonsHidden = false;
 /** テキスト編集中の状態。 */
 let editing: EditingState | null = null;
+/** 注釈のインライン入力中の状態。 */
+let annotationEditing: AnnotationEditingState | null = null;
 /** 直前にコピー・切り取りしたトピック。 */
 let clipboard: ClipboardEntry | null = null;
 /** 初回描画で全体表示に合わせるか。保存済みの表示位置がある場合は合わせない。 */
@@ -548,7 +516,9 @@ if (savedState.view) {
 }
 
 /** ドラッグ・パンの状態。 */
-let pointer: PanPointer | NodePointer | null = null;
+let pointer: PanPointer | NodePointer | MarqueePointer | null = null;
+/** 範囲選択時に更新する SVG 矩形。ノードの選択表示はドラッグ中に再描画しない。 */
+let marqueeRect: SVGRectElement | null = null;
 /** 直前のクリック完了。 */
 let lastNodeDown: LastNodeDown = { id: null, time: 0, x: 0, y: 0 };
 /** 直前に背景を押した時刻と位置。背景のダブルクリック（フリートピックの作成）の判定に使う。 */
@@ -617,24 +587,6 @@ function isTextInput(el: EventTarget | null): boolean {
     const h = el as HTMLElement;
     const tag = h.tagName;
     return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || h.isContentEditable;
-}
-
-/**
- * 背景色に対して読みやすい文字色を返す。
- * @param hex - `#rrggbb` 形式の背景色。
- * @returns 明るい背景なら黒系、暗い背景なら白。形式が不正なら黒系。
- */
-function contrastText(hex: string | undefined): string {
-    const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
-    if (!m) {
-        return '#1a1a1a';
-    }
-    const n = parseInt(m[1], 16);
-    const r = (n >> 16) & 255;
-    const g = (n >> 8) & 255;
-    const b = n & 255;
-    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-    return lum > 0.6 ? '#1a1a1a' : '#ffffff';
 }
 
 /**
@@ -779,6 +731,173 @@ function fontOf(ls: LevelStyle): string {
     return ls.fontWeight + ' ' + ls.fontSize + 'px ' + FONT_FAMILY;
 }
 
+/** ラベルの表示サイズをそろえ、レイアウト計算と SVG 描画で同じ値を使う。
+ * @param info - 対象トピックの配置情報。
+ * @returns 描画に使うフォントサイズ（px）。
+ */
+function topicLabelFontSize(info: NodeLayout): number {
+    return Math.min(TOPIC_LABEL_MAX_FONT_SIZE, Math.max(TOPIC_LABEL_MIN_FONT_SIZE, info.ls.fontSize));
+}
+
+/** ラベルがノード上端より上に占める余白を返す。文字の縁取り分を含めて兄弟ノードと重ねない。
+ * @param info - 対象トピックの配置情報。
+ * @returns ラベル領域の高さ。ラベルがなければ 0。
+ */
+function topicLabelTopExtent(info: NodeLayout): number {
+    return info.node.label ? TOPIC_LABEL_GAP + topicLabelFontSize(info) + 4 : 0;
+}
+
+/** ラベルの幅を描画と同じフォントで測る。
+ * @param info - 対象トピックの配置情報。
+ * @returns ラベルの幅（px）。ラベルがなければ 0。
+ */
+function topicLabelWidth(info: NodeLayout): number {
+    if (!info.node.label) return 0;
+    measureCtx.font = `600 ${topicLabelFontSize(info)}px ${FONT_FAMILY}`;
+    return measureCtx.measureText(info.node.label).width;
+}
+
+/** 囲み枠が対象トピックの部分木の領域からはみ出す量（px）。 */
+interface BoundaryPad {
+    /** 兄弟の並びの前（左右展開では上、組織図では左）へはみ出す枠の余白。 */
+    before: number;
+    /** 枠の上辺よりさらに上へはみ出すラベルの高さ。左右展開では上へのはみ出しに、組織図では子の行の下げ幅に使う。 */
+    label: number;
+    /** 兄弟の並びの後（左右展開では下、組織図では右）へはみ出す枠の余白。 */
+    after: number;
+}
+
+/**
+ * 囲み枠の対象トピックごとのはみ出し。囲み枠は対象の部分木の外側へ BOUNDARY_PADDING だけはみ出し、ラベルはさらに上に出る。
+ * 隣り合う兄弟の間隔を決めるとき（boundary-spacing.ts の siblingGap）に、通常の間隔で足りない分だけ広げるために使う。
+ * computeLayout の開始時に作り直す。
+ */
+let boundaryPads = new Map<string, BoundaryPad>();
+
+/**
+ * 部分木ごとのはみ出し（自身と子孫の囲み枠のうち、部分木の領域から出る量）。vertical は左右展開の上下、horizontal は組織図の左右。
+ * subtreeHeight / subtreeWidth が計算し、同じ computeLayout の中の配置で使う。
+ */
+let subtreeOverhangs = new Map<string, { vertical: Overhang; horizontal: Overhang }>();
+
+/**
+ * 部分木の領域の端から、最も外側の描画（トピックとそのラベル）までの距離。vertical は左右展開の上下、horizontal は組織図の左右。
+ * 囲み枠のうちこの距離に収まる分は領域の外へはみ出さないため、間隔を広げない。subtreeHeight / subtreeWidth が計算する。
+ */
+let subtreeInsets = new Map<string, { vertical: Overhang; horizontal: Overhang }>();
+
+/** 子の並びの間隔（gaps[i] は i 番目と i + 1 番目の子の間）。subtreeHeight / subtreeWidth が計算し、配置で使う。 */
+let kidGaps = new Map<string, number[]>();
+
+/**
+ * 文書の囲み枠から boundaryPads を作り直す。1 つの囲み枠が同じ親の兄弟を複数含む場合は、並び順で最初のトピックの前と
+ * 最後のトピックの後にだけはみ出しを付け、枠の内側の間隔は広げない。文書にない ID は無視する
+ * （折りたたまれて表示されないトピックにも値は付くが、layout にないため配置には使われない）。
+ * index が現在の文書と一致していることを前提とする。
+ */
+function computeBoundaryPads(): void {
+    const pads = new Map<string, BoundaryPad>();
+    /**
+     * トピックの余白を取得し、なければ 0 で作る。
+     * @param id - トピック ID。
+     * @returns 余白。
+     */
+    const padOf = (id: string): BoundaryPad => {
+        let pad = pads.get(id);
+        if (!pad) {
+            pad = { before: 0, label: 0, after: 0 };
+            pads.set(id, pad);
+        }
+        return pad;
+    };
+    for (const item of doc?.boundaries || []) {
+        const groups = new Map<Topic[] | null, Topic[]>();
+        for (const id of item.topicIds) {
+            const entry = index.get(id);
+            if (!entry) continue;
+            const list = groups.get(entry.container) || [];
+            if (!list.includes(entry.node)) list.push(entry.node);
+            groups.set(entry.container, list);
+        }
+        for (const [container, nodes] of groups) {
+            if (container) nodes.sort((a, b) => container.indexOf(a) - container.indexOf(b));
+            const first = padOf(nodes[0].id);
+            first.before += BOUNDARY_PADDING;
+            if (item.text) first.label += BOUNDARY_LABEL_EXTENT;
+            padOf(nodes[nodes.length - 1].id).after += BOUNDARY_PADDING;
+        }
+    }
+    boundaryPads = pads;
+}
+
+/**
+ * トピック自身を囲む枠の、左右展開での上下へのはみ出しを返す（ラベルの高さを上に含める）。
+ * @param info - 対象トピックの配置情報。
+ * @returns はみ出し。囲み枠の対象でなければ 0。
+ */
+function ownVerticalOverhang(info: NodeLayout): Overhang {
+    const pad = boundaryPads.get(info.node.id);
+    return pad ? { before: pad.before + pad.label, after: pad.after } : NO_OVERHANG;
+}
+
+/**
+ * トピック自身を囲む枠の、組織図での左右へのはみ出しを返す。
+ * @param info - 対象トピックの配置情報。
+ * @returns はみ出し。囲み枠の対象でなければ 0。
+ */
+function ownHorizontalOverhang(info: NodeLayout): Overhang {
+    const pad = boundaryPads.get(info.node.id);
+    return pad ? { before: pad.before, after: pad.after } : NO_OVERHANG;
+}
+
+/**
+ * 計算済みの部分木のはみ出しを返す。
+ * @param info - 対象トピックの配置情報。
+ * @param axis - 左右展開の上下（vertical）か、組織図の左右（horizontal）か。
+ * @returns はみ出し。未計算なら 0。
+ */
+function overhangOf(info: NodeLayout, axis: 'vertical' | 'horizontal'): Overhang {
+    return subtreeOverhangs.get(info.node.id)?.[axis] ?? NO_OVERHANG;
+}
+
+/**
+ * 計算済みの、部分木の領域の端から最も外側の描画までの距離を返す。
+ * @param info - 対象トピックの配置情報。
+ * @param axis - 向き。
+ * @returns 距離。未計算なら 0。
+ */
+function insetOf(info: NodeLayout, axis: 'vertical' | 'horizontal'): Overhang {
+    return subtreeInsets.get(info.node.id)?.[axis] ?? NO_OVERHANG;
+}
+
+/**
+ * 部分木の領域の端から最も外側の描画までの距離と、それを差し引いた囲み枠のはみ出しを記録する。
+ * @param info - 対象トピックの配置情報。
+ * @param axis - 記録する向き。
+ * @param inset - 領域の端から最も外側の描画までの距離。
+ * @param kidsOverhang - 子のはみ出しのうち、この部分木の領域から出る分（子がなければ 0）。
+ */
+function recordSubtree(info: NodeLayout, axis: 'vertical' | 'horizontal', inset: Overhang, kidsOverhang: Overhang): void {
+    const entry = subtreeInsets.get(info.node.id) || { vertical: NO_OVERHANG, horizontal: NO_OVERHANG };
+    entry[axis] = inset;
+    subtreeInsets.set(info.node.id, entry);
+    const ownExtent = axis === 'vertical' ? ownVerticalOverhang(info) : ownHorizontalOverhang(info);
+    const own = boundaryOverhang(ownExtent, inset.before, inset.after);
+    setOverhang(info, axis, { before: Math.max(own.before, kidsOverhang.before), after: Math.max(own.after, kidsOverhang.after) });
+}
+
+/**
+ * 部分木のはみ出しを記録する。
+ * @param info - 対象トピックの配置情報。
+ * @param axis - 記録する向き。
+ * @param value - はみ出し。
+ */
+function setOverhang(info: NodeLayout, axis: 'vertical' | 'horizontal', value: Overhang): void {
+    const entry = subtreeOverhangs.get(info.node.id) || { vertical: NO_OVERHANG, horizontal: NO_OVERHANG };
+    entry[axis] = value;
+    subtreeOverhangs.set(info.node.id, entry);
+}
+
 /**
  * トピックの大きさを計測し、配置情報を作る。座標・部分木の大きさ・形状・色は後段で設定する。
  * @param node - 対象のトピック。
@@ -799,11 +918,9 @@ function measureNode(node: Topic, parentInfo: NodeLayout | null, depth: number, 
     textW = Math.max(Math.ceil(textW), ls.fontSize);
     const lineH = ls.fontSize * LINE_HEIGHT_RATIO;
     const textH = lines.length * lineH;
-    const markers = (node.markers || []).filter((m) => KNOWN_MARKERS.has(m));
-    const markersW = markers.length * (MARKER_SIZE + MARKER_GAP);
-    const noteW = node.note ? NOTE_ICON_SIZE + MARKER_GAP : 0;
-    const contentW = markersW + textW + noteW;
-    const contentH = Math.max(textH, markers.length || node.note ? MARKER_SIZE : 0);
+    const noteW = node.note ? NOTE_ICON_SIZE + 4 : 0;
+    const contentW = textW + noteW;
+    const contentH = Math.max(textH, node.note ? NOTE_ICON_SIZE : 0);
     return {
         node,
         parentInfo,
@@ -816,8 +933,6 @@ function measureNode(node: Topic, parentInfo: NodeLayout | null, depth: number, 
         lineH,
         textW,
         textH,
-        markers,
-        markersW,
         contentW,
         w: Math.max(MIN_NODE_WIDTH, Math.ceil(contentW + ls.padX * 2)),
         h: Math.ceil(contentH + ls.padY * 2),
@@ -845,6 +960,10 @@ function computeLayout(): Map<string, NodeLayout> {
     const d = doc!;
     const t = theme();
     const result = new Map<string, NodeLayout>();
+    computeBoundaryPads();
+    subtreeOverhangs = new Map();
+    subtreeInsets = new Map();
+    kidGaps = new Map();
     /**
      * トピックと表示中の子孫を計測する。
      * @param node - 対象のトピック。
@@ -885,7 +1004,7 @@ function computeLayout(): Map<string, NodeLayout> {
     for (const info of result.values()) {
         info.x -= ox;
         info.y -= oy;
-        info.shape = shapeOf(info);
+        info.shape = shapeOf();
         info.colors = colorsOf(info, t);
     }
 
@@ -898,17 +1017,17 @@ function computeLayout(): Map<string, NodeLayout> {
         const pos = n.position || { x: 0, y: 0 };
         if (d.layout === 'org') {
             subtreeWidth(fi);
-            placeVertical(fi, pos.x - (fi.subW - fi.w) / 2, pos.y - fi.h / 2);
+            placeVertical(fi, pos.x - (fi.subW - fi.w) / 2, pos.y - fi.h / 2 - topicLabelTopExtent(fi));
         } else {
             subtreeHeight(fi);
-            placeHorizontal(fi, pos.x, pos.y - fi.subH / 2, 1);
+            placeHorizontal(fi, pos.x, pos.y - fi.subH / 2 - topicLabelTopExtent(fi), 1);
         }
         /**
          * フリートピックの部分木に形状と色を設定する。
          * @param info - 配置情報。
          */
         const finish = (info: NodeLayout): void => {
-            info.shape = shapeOf(info);
+            info.shape = shapeOf();
             info.colors = colorsOf(info, t);
             info.kids.forEach(finish);
         };
@@ -918,25 +1037,37 @@ function computeLayout(): Map<string, NodeLayout> {
 }
 
 /**
- * 左右展開時の部分木の高さを計算し、subH と kidsH に設定する。
+ * 左右展開時の部分木の高さを計算し、subH と kidsH に設定する。あわせて子の間隔（kidGaps）と、
+ * 囲み枠が部分木の領域から上下へはみ出す量（subtreeOverhangs の vertical）を記録する。
  * @param info - 起点の配置情報。
  * @returns 部分木の高さ。
  */
 function subtreeHeight(info: NodeLayout): number {
     if (!info.kids.length) {
         info.subH = info.h;
+        // 葉の領域はラベルの上端からトピックの下端までで、描画との間に空きはない
+        recordSubtree(info, 'vertical', NO_OVERHANG, NO_OVERHANG);
         return info.subH;
     }
-    let total = 0;
-    for (const k of info.kids) {
-        total += subtreeHeight(k);
-    }
-    total += V_GAP * (info.kids.length - 1);
+    info.kids.forEach(subtreeHeight);
+    const items = info.kids.map((k) => ({ lead: topicLabelTopExtent(k), size: k.subH, overhang: overhangOf(k, 'vertical') }));
+    // 囲み枠のある境目だけ、はみ出しの分を確保できるよう間隔を広げる（boundary-spacing.ts）
+    const { total, gaps } = stackSiblings(items, V_GAP);
+    kidGaps.set(info.node.id, gaps);
     info.kidsH = total;
     info.subH = Math.max(info.h, total);
+    const offset = (info.subH - total) / 2;
+    const lead = topicLabelTopExtent(info);
+    const self = (info.subH - info.h) / 2;
+    // 子の並びは部分木の領域の中で上下中央に置かれ、その前にはこのトピックのラベルの高さがある。
+    // トピック自身（ラベルを含む）は領域の前端から self、後端から self の位置にある
+    const first = info.kids[0];
+    const last = info.kids[info.kids.length - 1];
+    const inset = nestedInset(self, self, lead + offset, offset, insetOf(first, 'vertical').before, insetOf(last, 'vertical').after);
+    recordSubtree(info, 'vertical', inset, subtreeOverhang(NO_OVERHANG, items[0].overhang.before,
+        items[items.length - 1].overhang.after, lead + offset, offset));
     return info.subH;
 }
-
 /**
  * 部分木を左右どちらかへ展開して配置する。subtreeHeight の計算後に呼ぶ。
  * @param info - 起点の配置情報。
@@ -947,17 +1078,19 @@ function subtreeHeight(info: NodeLayout): number {
 function placeHorizontal(info: NodeLayout, anchorX: number, top: number, side: number): void {
     info.side = side;
     info.x = side > 0 ? anchorX : anchorX - info.w;
-    info.y = top + (info.subH - info.h) / 2;
+    const labelTop = topicLabelTopExtent(info);
+    info.y = top + labelTop + (info.subH - info.h) / 2;
     if (!info.kids.length) {
         return;
     }
     const gap = info.depth === 0 ? ROOT_H_GAP : H_GAP;
     const childAnchor = side > 0 ? info.x + info.w + gap : info.x - gap;
-    let y = top + (info.subH - info.kidsH) / 2;
-    for (const k of info.kids) {
+    let y = top + labelTop + (info.subH - info.kidsH) / 2;
+    const gaps = kidGaps.get(info.node.id) || [];
+    info.kids.forEach((k, index) => {
         placeHorizontal(k, childAnchor, y, side);
-        y += k.subH + V_GAP;
-    }
+        y += topicLabelTopExtent(k) + k.subH + (gaps[index] ?? V_GAP);
+    });
 }
 
 /**
@@ -970,15 +1103,21 @@ function placeMindmap(root: NodeLayout): void {
     root.y = -root.h / 2;
     const kids = root.kids;
     kids.forEach(subtreeHeight);
-    const total = kids.reduce((s, k) => s + k.subH, 0);
+    /** ラベル上端の余白を含めたトピック部分木の占有高さを返す。
+     * 左右の振り分けには囲み枠のはみ出しを含めない（囲み枠を付け外しするだけで主トピックが反対側へ移らないようにする）。
+     * @param info - 配置するトピック。
+     * @returns ラベル領域を含む占有高さ。
+     */
+    const extentOf = (info: NodeLayout): number => topicLabelTopExtent(info) + info.subH;
+    const total = kids.reduce((s, k) => s + extentOf(k), 0);
     // 上から順に右側へ詰め、高さの半分を超えたら残りを左側へ
     const right: NodeLayout[] = [];
     const left: NodeLayout[] = [];
     let acc = 0;
     for (const k of kids) {
-        if (right.length === 0 || acc + k.subH / 2 <= total / 2) {
+        if (right.length === 0 || acc + extentOf(k) / 2 <= total / 2) {
             right.push(k);
-            acc += k.subH;
+            acc += extentOf(k);
         } else {
             left.push(k);
         }
@@ -992,38 +1131,50 @@ function placeMindmap(root: NodeLayout): void {
         if (!list.length) {
             return;
         }
-        const h = list.reduce((s, k) => s + k.subH, 0) + V_GAP * (list.length - 1);
+        // 主トピックの間も、囲み枠のある境目だけ間隔を広げる
+        const { total: h, gaps } = stackSiblings(list.map((k) => ({
+            lead: topicLabelTopExtent(k), size: k.subH, overhang: overhangOf(k, 'vertical')
+        })), V_GAP);
         let y = -h / 2;
         const anchor = side > 0 ? root.x + root.w + ROOT_H_GAP : root.x - ROOT_H_GAP;
-        for (const k of list) {
+        list.forEach((k, index) => {
             placeHorizontal(k, anchor, y, side);
-            y += k.subH + V_GAP;
-        }
+            y += extentOf(k) + (gaps[index] ?? V_GAP);
+        });
     };
     placeSide(right, 1);
     placeSide(left, -1);
 }
 
 /**
- * 組織図の部分木の幅を計算し、subW と kidsW に設定する。
+ * 組織図の部分木の幅を計算し、subW と kidsW に設定する。あわせて子の間隔（kidGaps）と、
+ * 囲み枠が部分木の領域から左右へはみ出す量（subtreeOverhangs の horizontal）を記録する。
  * @param info - 起点の配置情報。
  * @returns 部分木の幅。
  */
 function subtreeWidth(info: NodeLayout): number {
     if (!info.kids.length) {
-        info.subW = info.w;
+        info.subW = Math.max(info.w, topicLabelWidth(info));
+        recordSubtree(info, 'horizontal', NO_OVERHANG, NO_OVERHANG);
         return info.subW;
     }
-    let total = 0;
-    for (const k of info.kids) {
-        total += subtreeWidth(k);
-    }
-    total += ORG_H_GAP * (info.kids.length - 1);
+    info.kids.forEach(subtreeWidth);
+    const items = info.kids.map((k) => ({ lead: 0, size: k.subW, overhang: overhangOf(k, 'horizontal') }));
+    // 通常の間隔（ORG_H_GAP）で足りない境目（囲み枠どうしが隣り合う場合など）だけ広げる
+    const { total, gaps } = stackSiblings(items, ORG_H_GAP);
+    kidGaps.set(info.node.id, gaps);
     info.kidsW = total;
-    info.subW = Math.max(info.w, total);
+    info.subW = Math.max(info.w, topicLabelWidth(info), total);
+    const offset = (info.subW - total) / 2;
+    // トピック自身（とラベル）は領域の左右中央にある
+    const self = (info.subW - Math.max(info.w, topicLabelWidth(info))) / 2;
+    const first = info.kids[0];
+    const last = info.kids[info.kids.length - 1];
+    const inset = nestedInset(self, self, offset, offset, insetOf(first, 'horizontal').before, insetOf(last, 'horizontal').after);
+    recordSubtree(info, 'horizontal', inset, subtreeOverhang(NO_OVERHANG, items[0].overhang.before,
+        items[items.length - 1].overhang.after, offset, offset));
     return info.subW;
 }
-
 /**
  * 組織図として下方向へ配置する。subtreeWidth の計算後に呼ぶ。
  * @param info - 起点の配置情報。
@@ -1033,28 +1184,26 @@ function subtreeWidth(info: NodeLayout): number {
 function placeVertical(info: NodeLayout, left: number, top: number): void {
     info.side = 0;
     info.x = left + (info.subW - info.w) / 2;
-    info.y = top;
+    info.y = top + topicLabelTopExtent(info);
     if (!info.kids.length) {
         return;
     }
     let x = left + (info.subW - info.kidsW) / 2;
-    const childTop = top + info.h + ORG_V_GAP;
-    for (const k of info.kids) {
+    // 囲み枠（ラベルを含む）が親からの横の連結線に重なる行だけ、重ならない分だけ下げる
+    const childTop = info.y + info.h + ORG_V_GAP + orgRowDrop(info.kids.map((k) => ownVerticalOverhang(k).before), ORG_V_GAP);
+    const gaps = kidGaps.get(info.node.id) || [];
+    info.kids.forEach((k, index) => {
         placeVertical(k, x, childTop);
-        x += k.subW + ORG_H_GAP;
-    }
+        x += k.subW + (gaps[index] ?? ORG_H_GAP);
+    });
 }
 
 /**
- * 描画形状を決める。中心・主トピック、組織図、塗り色指定ありは枠付き、それ以外は下線のみ。
- * @param info - 配置情報。
+ * 階層にかかわらず標準トピックを枠付きにする。既定形状を下線に戻す経路は持たない。
  * @returns 描画形状。
  */
-function shapeOf(info: NodeLayout): NodeShape {
-    if (info.depth < 2 || doc!.layout === 'org' || (info.node.style && isValidColor(info.node.style.fill))) {
-        return 'box';
-    }
-    return 'underline';
+function shapeOf(): NodeShape {
+    return 'box';
 }
 
 /**
@@ -1075,7 +1224,7 @@ function colorsOf(info: NodeLayout, t: Theme): NodeColors {
         stroke = 'none';
     } else if (info.depth === 1) {
         fill = t.mainFill || branch;
-        text = t.mainText;
+        text = t.mainFill ? t.mainText : contrastText(branch);
         stroke = t.mainFill ? (t.branchColors ? branch : t.mainStroke) : 'none';
     } else {
         fill = info.shape === 'box' ? t.background : 'none';
@@ -1149,11 +1298,147 @@ function layoutBounds(): Bounds {
         minY = Math.min(minY, info.y);
         maxX = Math.max(maxX, info.x + info.w);
         maxY = Math.max(maxY, info.y + info.h);
+        if (info.node.label) {
+            const fontSize = topicLabelFontSize(info);
+            measureCtx.font = `600 ${fontSize}px ${FONT_FAMILY}`;
+            const labelWidth = measureCtx.measureText(info.node.label).width;
+            const centerX = info.x + info.w / 2;
+            minX = Math.min(minX, centerX - labelWidth / 2);
+            minY = Math.min(minY, info.y - TOPIC_LABEL_GAP - fontSize - 2);
+            maxX = Math.max(maxX, centerX + labelWidth / 2);
+        }
     }
     if (minX === Infinity) {
         return { x: 0, y: 0, w: 0, h: 0 };
     }
+    measureCtx.font = `12px ${FONT_FAMILY}`;
+    for (const item of doc?.boundaries || []) {
+        const b = boundaryBoundsFor(item.topicIds);
+        if (!b) continue;
+        minX = Math.min(minX, b.x - 12);
+        minY = Math.min(minY, b.y - 30);
+        maxX = Math.max(maxX, b.x + b.w + 12, b.x + measureCtx.measureText(item.text).width);
+        maxY = Math.max(maxY, b.y + b.h + 12);
+    }
+    for (const item of doc?.summaries || []) {
+        const b = boundsFor(item.topicIds);
+        if (!b) continue;
+        const bracket = summaryBracketGeometry(b);
+        const labelWidth = item.text ? measureCtx.measureText(item.text).width : 0;
+        minY = Math.min(minY, bracket.topY);
+        maxX = Math.max(maxX, bracket.lineX, bracket.labelX + labelWidth);
+        maxY = Math.max(maxY, bracket.bottomY);
+    }
+    const relationships = doc?.relationships || [];
+    const routes = relationshipRoutes(relationships);
+    for (const [index, item] of relationships.entries()) {
+        const route = routes[index];
+        if (!route) continue;
+        minX = Math.min(minX, route.bounds.x);
+        minY = Math.min(minY, route.bounds.y);
+        maxX = Math.max(maxX, route.bounds.x + route.bounds.w);
+        maxY = Math.max(maxY, route.bounds.y + route.bounds.h);
+    }
     return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+}
+
+/**
+ * 全関連線の経路をまとめて計算し、描画・Fit・書き出し・注釈の編集欄が共有する経路を作る。
+ * 経路は表示中のトピック・親子の接続線・囲み枠・要約・ラベルを避けるように選ぶため、それらの位置をまとめて渡す。
+ * 1 回の描画で Fit の範囲（layoutBounds）と描画（drawAnnotations）の両方が呼ぶため、同じレイアウトと同じ関連線の配列に対する
+ * 結果を relationshipRouteCache に保持して使い回す。文書の変更は必ず render で layout を作り直すため、layout の同一性で無効化できる。
+ * @param items - 文書に保存された順の関連線。表示できない端点を持つ線も入力順に残す。
+ * @returns 入力順の描画位置。端点が折りたたまれている線は null。
+ */
+function relationshipRoutes(items: MapRelationship[]): Array<RelationshipRoute | null> {
+    if (!items.length) return [];
+    const cache = relationshipRouteCache;
+    if (cache && cache.layout === layout && cache.items === items && cache.length === items.length) {
+        return cache.routes;
+    }
+    const routes = computeRelationshipRoutes(items);
+    relationshipRouteCache = { layout, items, length: items.length, routes };
+    return routes;
+}
+
+/**
+ * 全関連線の経路を計算する（relationshipRoutes の本体。キャッシュを使わない）。
+ * @param items - 文書に保存された順の関連線。
+ * @returns 入力順の描画位置。端点が折りたたまれている線は null。
+ */
+function computeRelationshipRoutes(items: MapRelationship[]): Array<RelationshipRoute | null> {
+    const topics: RelationshipTopic[] = [];
+    // 親子の接続線が付く点と、組織図の直線の接続線（edgePath と同じ折れ線）。関連線がこれらに重ならないようにする
+    const anchors: Point[] = [];
+    const segments: Array<[Point, Point]> = [];
+    // 親子の接続線の形（edgePath と同じ形。曲線は 12 分割の折れ線で近似する）。関連線の交差の少ない経路を選ぶために使う
+    const edges: Point[][] = [];
+    for (const info of layout.values()) {
+        topics.push({ id: info.node.id, rect: { x: info.x, y: info.y, w: info.w, h: info.h } });
+        for (const kid of info.kids) {
+            const p = parentAnchor(info, kid.side);
+            const c = childAnchor(kid);
+            anchors.push(p, c);
+            if (doc!.layout === 'org') {
+                const midY = p.y + ORG_V_GAP / 2;
+                segments.push([p, { x: p.x, y: midY }], [{ x: p.x, y: midY }, { x: c.x, y: midY }], [{ x: c.x, y: midY }, c]);
+                edges.push([p, { x: p.x, y: midY }, { x: c.x, y: midY }, c]);
+            } else {
+                const mx = p.x + (c.x - p.x) / 2;
+                const curve: Point[] = [];
+                for (let i = 0; i <= 12; i++) {
+                    const t = i / 12, u = 1 - t;
+                    // 制御点 (mx, p.y) と (mx, c.y) の 3 次ベジェ曲線（edgePath と同じ）
+                    curve.push({
+                        x: u * u * u * p.x + 3 * u * u * t * mx + 3 * u * t * t * mx + t * t * t * c.x,
+                        y: u * u * u * p.y + 3 * u * u * t * p.y + 3 * u * t * t * c.y + t * t * t * c.y
+                    });
+                }
+                edges.push(curve);
+            }
+        }
+    }
+    // トピックのラベル（トピックの上に描く文字）の範囲。drawTopicLabel と layoutBounds と同じ位置と大きさで求める
+    const obstacles: Bounds[] = [];
+    for (const info of layout.values()) {
+        if (!info.node.label) continue;
+        const fontSize = topicLabelFontSize(info);
+        measureCtx.font = `600 ${fontSize}px ${FONT_FAMILY}`;
+        const width = measureCtx.measureText(info.node.label).width;
+        obstacles.push({ x: info.x + info.w / 2 - width / 2, y: info.y - TOPIC_LABEL_GAP - fontSize - 2, w: width, h: fontSize + 4 });
+    }
+    // 囲み枠の 4 辺と要約括弧の線は平行に重ねない線として、それぞれのラベルは横切らない矩形として渡す（drawAnnotations と同じ位置）
+    measureCtx.font = `12px ${FONT_FAMILY}`;
+    for (const item of doc?.boundaries || []) {
+        const b = boundaryBoundsFor(item.topicIds);
+        if (!b) continue;
+        const left = b.x - 12, top = b.y - 12, right = b.x + b.w + 12, bottom = b.y + b.h + 12;
+        segments.push([{ x: left, y: top }, { x: right, y: top }], [{ x: right, y: top }, { x: right, y: bottom }],
+            [{ x: right, y: bottom }, { x: left, y: bottom }], [{ x: left, y: bottom }, { x: left, y: top }]);
+        if (item.text) obstacles.push({ x: b.x, y: b.y - 30, w: measureCtx.measureText(item.text).width, h: 16 });
+    }
+    for (const item of doc?.summaries || []) {
+        const b = boundsFor(item.topicIds);
+        if (!b) continue;
+        const bracket = summaryBracketGeometry(b);
+        const armX = bracket.lineX - 8;
+        segments.push([{ x: armX, y: bracket.topY }, { x: bracket.lineX, y: bracket.topY }],
+            [{ x: bracket.lineX, y: bracket.topY }, { x: bracket.lineX, y: bracket.bottomY }],
+            [{ x: bracket.lineX, y: bracket.bottomY }, { x: armX, y: bracket.bottomY }]);
+        if (item.text) {
+            obstacles.push({ x: bracket.labelX, y: b.y + b.h / 2 - 8, w: measureCtx.measureText(item.text).width, h: 16 });
+        }
+    }
+    return relationshipRouteGeometries(items.map((item) => {
+        const from = layout.get(item.from);
+        const to = layout.get(item.to);
+        if (!from || !to) return null;
+        return {
+            from: { id: item.from, rect: { x: from.x, y: from.y, w: from.w, h: from.h } },
+            to: { id: item.to, rect: { x: to.x, y: to.y, w: to.w, h: to.h } },
+            labelWidth: item.text ? measureCtx.measureText(item.text).width : 0
+        };
+    }), topics, { segments, anchors, obstacles, edges });
 }
 
 // ------------------------------------------------------------------
@@ -1196,72 +1481,168 @@ function drawEdges(parentEl: Element): void {
 }
 
 /**
- * マーカーを描画する。未知の ID は何も描画しない。
- * @param parentEl - 追加先。
- * @param id - マーカー ID。
- * @param x - 左端。
- * @param y - 上端。
- * @param s - 大きさ。
+ * ID で指定した表示中トピックの外接矩形を求める。削除・折りたたみ中の ID は除く。
+ * @param ids - 対象 ID。
+ * @returns 表示中の対象がなければ null。
  */
-function drawMarker(parentEl: Element, id: string, x: number, y: number, s: number): void {
-    const def = MARKER_DEFS.find((m) => m.id === id);
-    if (!def) {
-        return;
-    }
-    const g = svg('g', { class: 'marker' }, parentEl);
-    svg('title', null, g).textContent = def.label;
-    const dash = id.indexOf('-');
-    const group = id.slice(0, dash);
-    const value = id.slice(dash + 1);
-    const r = s / 2;
-    const cx = x + r;
-    const cy = y + r;
-    if (group === 'priority') {
-        svg('circle', { cx, cy, r, fill: PRIORITY_COLORS[Number(value) - 1] }, g);
-        const t = svg('text', {
-            x: cx,
-            y: cy,
-            fill: '#ffffff',
-            'font-size': s * 0.62,
-            'font-weight': 700,
-            'font-family': FONT_FAMILY,
-            'text-anchor': 'middle',
-            'dominant-baseline': 'central'
-        }, g);
-        t.textContent = value;
-    } else if (group === 'task') {
-        const green = '#2e7d32';
-        const ir = r - 1;
-        svg('circle', { cx, cy, r: ir, fill: '#ffffff', stroke: green, 'stroke-width': 1.5 }, g);
-        if (value === '50') {
-            svg('path', { d: 'M' + cx + ',' + (cy - ir) + ' A' + ir + ',' + ir + ' 0 0 1 ' + cx + ',' + (cy + ir) + ' Z', fill: green }, g);
-        } else if (value === '100') {
-            svg('circle', { cx, cy, r: ir, fill: green }, g);
-            svg('path', {
-                d: 'M' + (cx - r * 0.45) + ',' + cy + ' L' + (cx - r * 0.1) + ',' + (cy + r * 0.35) + ' L' + (cx + r * 0.5) + ',' + (cy - r * 0.35),
-                fill: 'none',
-                stroke: '#ffffff',
-                'stroke-width': 1.8,
-                'stroke-linecap': 'round',
-                'stroke-linejoin': 'round'
-            }, g);
+function boundsFor(ids: string[]): Bounds | null {
+    const nodes = ids.map((id) => layout.get(id)).filter((item): item is NodeLayout => !!item);
+    if (!nodes.length) return null;
+    const x = Math.min(...nodes.map((item) => item.x));
+    const y = Math.min(...nodes.map((item) => item.y));
+    const right = Math.max(...nodes.map((item) => item.x + item.w));
+    const bottom = Math.max(...nodes.map((item) => item.y + item.h));
+    return { x, y, w: right - x, h: bottom - y };
+}
+
+/**
+ * 囲み枠の各起点・子孫・ラベルを含む外接矩形を返す。折りたたまれた子は layout にないため、展開後に自動で範囲へ入る。
+ * @param ids - 囲み枠の起点 ID。
+ * @returns 表示中の起点と子孫およびラベルの外接矩形。いずれも表示されていない場合は null。
+ */
+function boundaryBoundsFor(ids: string[]): Bounds | null {
+    const roots = ids.map((id) => index.get(id)?.node).filter((node): node is Topic => !!node);
+    const topicIds = collectTopicIdsWithDescendants(roots);
+    const nodes = topicIds.map((id) => layout.get(id)).filter((item): item is NodeLayout => !!item);
+    const bounds = boundsFor(topicIds);
+    if (!bounds || !nodes.length) return null;
+    let minX = bounds.x;
+    let minY = bounds.y;
+    let maxX = bounds.x + bounds.w;
+    const previousFont = measureCtx.font;
+    try {
+        for (const info of nodes) {
+            if (!info.node.label) continue;
+            const fontSize = topicLabelFontSize(info);
+            measureCtx.font = `600 ${fontSize}px ${FONT_FAMILY}`;
+            const labelWidth = measureCtx.measureText(info.node.label).width;
+            const centerX = info.x + info.w / 2;
+            minX = Math.min(minX, centerX - labelWidth / 2);
+            minY = Math.min(minY, info.y - TOPIC_LABEL_GAP - fontSize - 2);
+            maxX = Math.max(maxX, centerX + labelWidth / 2);
         }
-    } else if (group === 'flag') {
-        const px = x + s * 0.22;
-        svg('line', { x1: px, y1: y + s * 0.08, x2: px, y2: y + s * 0.96, stroke: '#555555', 'stroke-width': 1.4, 'stroke-linecap': 'round' }, g);
-        svg('polygon', {
-            points: px + ',' + (y + s * 0.1) + ' ' + (x + s * 0.92) + ',' + (y + s * 0.3) + ' ' + px + ',' + (y + s * 0.54),
-            fill: MARKER_COLORS[value] || '#e53935'
-        }, g);
-    } else if (group === 'star') {
-        const pts: string[] = [];
-        for (let i = 0; i < 10; i++) {
-            const rr = i % 2 === 0 ? r : r * 0.45;
-            const a = -Math.PI / 2 + (i * Math.PI) / 5;
-            pts.push((cx + rr * Math.cos(a)).toFixed(2) + ',' + (cy + rr * Math.sin(a) + r * 0.06).toFixed(2));
-        }
-        svg('polygon', { points: pts.join(' '), fill: MARKER_COLORS[value] || '#fbc02d', stroke: 'rgba(0,0,0,0.25)', 'stroke-width': 0.6, 'stroke-linejoin': 'round' }, g);
+    } finally {
+        measureCtx.font = previousFont;
     }
+    return { x: minX, y: minY, w: maxX - minX, h: bounds.y + bounds.h - minY };
+}
+
+/**
+ * 囲み枠（起点の全子孫を含む）、要約、関連線を SVG に描く。操作画面のみクリック編集を有効にする。
+ * @param parentEl - 描画先。
+ * @param interactive - true なら注釈をフォーカス可能な編集対象にする。
+ */
+function drawAnnotations(parentEl: Element, interactive = false): void {
+    if (!doc) return;
+    const color = theme().annotation;
+    for (const item of doc.boundaries || []) {
+        const b = boundaryBoundsFor(item.topicIds);
+        if (!b) continue;
+        const topics = item.topicIds.map(topicAccessibleName).join(', ');
+        const group = createAnnotationTarget(parentEl, 'boundary', item.id,
+            `${M.toolbar.boundary}: ${item.text || topics}`, interactive);
+        svg('rect', { class: 'boundary', x: b.x - 12, y: b.y - 12, width: b.w + 24, height: b.h + 24,
+            rx: 14, fill: 'none', stroke: color, 'stroke-width': 2, 'stroke-dasharray': '7 4',
+            'pointer-events': interactive ? 'stroke' : 'none' }, group);
+        if (item.text) drawAnnotationText(group, item.text, b.x, b.y - 22, color, 'start', interactive);
+    }
+    for (const item of doc.summaries || []) {
+        const b = boundsFor(item.topicIds);
+        if (!b) continue;
+        const bracket = summaryBracketGeometry(b);
+        const topics = item.topicIds.map(topicAccessibleName).join(', ');
+        const group = createAnnotationTarget(parentEl, 'summary', item.id,
+            `${M.toolbar.summary}: ${item.text} (${topics})`, interactive);
+        svg('path', { d: bracket.path,
+            fill: 'none', stroke: color, 'stroke-width': 2, 'pointer-events': interactive ? 'stroke' : 'none' }, group);
+        drawAnnotationText(group, item.text, bracket.labelX, b.y + b.h / 2, color, 'start', interactive);
+    }
+    const relationships = doc.relationships || [];
+    const routes = relationshipRoutes(relationships);
+    // 関連線は囲み枠・要約と区別できるよう、テーマの関連線専用の色で描く
+    const relationshipColor = theme().relationship;
+    for (const [index, item] of relationships.entries()) {
+        const route = routes[index];
+        if (!route) continue;
+        const endpoints = `${topicAccessibleName(item.from)} - ${topicAccessibleName(item.to)}`;
+        const group = createAnnotationTarget(parentEl, 'relationship', item.id,
+            `${M.toolbar.relationship}: ${endpoints}${item.text ? ` (${item.text})` : ''}`, interactive);
+        svg('path', { d: route.path,
+            fill: 'none', stroke: relationshipColor, 'stroke-width': 2, 'stroke-dasharray': '4 3', 'pointer-events': 'none' }, group);
+        if (interactive) {
+            svg('path', { d: route.path, fill: 'none', stroke: 'transparent', 'stroke-width': 6,
+                'vector-effect': 'non-scaling-stroke',
+                'pointer-events': 'stroke' }, group);
+        }
+        if (item.text) drawAnnotationText(group, item.text, route.labelX, route.labelY, relationshipColor, route.labelAnchor, interactive);
+    }
+}
+
+/** トピック ID から、注釈のアクセシブル名に使う本文または識別可能な ID を返す。 */
+function topicAccessibleName(id: string): string {
+    return index.get(id)?.node.text.trim() || id;
+}
+
+/** 操作画面では注釈の表示要素をキーボードとポインターから編集できる対象にする。 */
+function createAnnotationTarget(parentEl: Element, kind: 'boundary' | 'summary' | 'relationship', id: string,
+    label: string, interactive: boolean): SVGGElement {
+    const attrs: Record<string, string | number> = { class: interactive ? 'annotation-control' : 'annotation-export' };
+    if (interactive) {
+        Object.assign(attrs, { 'data-annotation-kind': kind, 'data-annotation-id': id, role: 'button', tabindex: 0,
+            'aria-label': label });
+    }
+    return svg('g', attrs, parentEl);
+}
+
+/**
+ * 注釈の文言を HTML 解釈せず SVG テキストとして置く。
+ * @param parentEl - 描画先。
+ * @param value - SVG テキストとして表示する文言。
+ * @param x - 文字の基準 X 座標。
+ * @param y - 文字の基準 Y 座標。
+ * @param color - 文字色。
+ * @param anchor - x を文字列の左端・中央・右端のどれに合わせるか（SVG の text-anchor）。
+ * @param interactive - true ならクリック編集できる文字として描く。
+ */
+function drawAnnotationText(parentEl: Element, value: string, x: number, y: number, color: string,
+    anchor: 'start' | 'middle' | 'end' = 'start', interactive = false): void {
+    const text = svg('text', { x, y, fill: color, 'font-size': 12, 'font-family': FONT_FAMILY,
+        'text-anchor': anchor, 'dominant-baseline': 'central', 'pointer-events': interactive ? 'auto' : 'none',
+        'data-annotation-text': interactive ? 'true' : null }, parentEl);
+    text.textContent = value;
+}
+
+/**
+ * トピックラベルを本文以上の大きさで、ノード上端から間隔を空けて描く。
+ * @param parentEl - トピックの SVG グループ。
+ * @param info - ラベルを持つトピックの配置情報。
+ * @param interactive - true なら表示中ラベルをクリック編集できるようにする。
+ */
+function drawTopicLabel(parentEl: Element, info: NodeLayout, interactive = false): void {
+    const fontSize = topicLabelFontSize(info);
+    const text = svg('text', {
+        class: interactive ? 'topic-label annotation-control' : 'topic-label',
+        'data-annotation-kind': interactive ? 'label' : null,
+        'data-annotation-id': interactive ? info.node.id : null,
+        'data-annotation-text': interactive ? 'true' : null,
+        role: interactive ? 'button' : null,
+        tabindex: interactive ? 0 : null,
+        'aria-label': interactive ? `${M.toolbar.label}: ${info.node.label} (${info.node.text})` : null,
+        x: info.x + info.w / 2,
+        y: info.y - TOPIC_LABEL_GAP - fontSize / 2,
+        fill: info.colors.branch,
+        stroke: theme().background,
+        'stroke-width': 3,
+        'stroke-linejoin': 'round',
+        'paint-order': 'stroke',
+        'font-size': fontSize,
+        'font-weight': 600,
+        'font-family': FONT_FAMILY,
+        'text-anchor': 'middle',
+        'dominant-baseline': 'central',
+        'pointer-events': interactive ? 'auto' : 'none'
+    }, parentEl);
+    text.textContent = info.node.label || '';
 }
 
 /**
@@ -1280,6 +1661,28 @@ function drawNoteIcon(parentEl: Element, x: number, y: number, s: number, note: 
         const ly = y + s * (0.3 + i * 0.2);
         svg('line', { x1: x + s * 0.28, y1: ly, x2: x + s * 0.72, y2: ly, stroke: '#b59f3b', 'stroke-width': 1 }, g);
     }
+}
+
+/** Link の円形操作領域を最大24 CSS pxに保ち、近接ノードや別Linkと重なる場合は余白に合わせて縮める。 */
+function linkHitTargetRadius(info: NodeLayout): number {
+    const markerX = info.x + info.w - 11;
+    const markerY = info.y + 7;
+    let nearestTopicGap = Infinity;
+    let nearestLinkGap = Infinity;
+    for (const other of layout.values()) {
+        if (other.node.id === info.node.id) continue;
+        const dx = Math.max(other.x - markerX, 0, markerX - (other.x + other.w));
+        const dy = Math.max(other.y - markerY, 0, markerY - (other.y + other.h));
+        nearestTopicGap = Math.min(nearestTopicGap, Math.hypot(dx, dy) * view.scale);
+        if (other.node.link) {
+            const otherX = other.x + other.w - 11;
+            const otherY = other.y + 7;
+            nearestLinkGap = Math.min(nearestLinkGap,
+                Math.hypot(otherX - markerX, otherY - markerY) * view.scale);
+        }
+    }
+    const radiusCss = Math.min(12, nearestTopicGap * 0.9, nearestLinkGap * 0.45);
+    return Math.max(2, radiusCss) / view.scale;
 }
 
 /**
@@ -1321,10 +1724,6 @@ function drawNode(parentEl: Element, info: NodeLayout, exportMode: boolean): SVG
 
     let cx = info.x + ls.padX + Math.max(0, (info.w - ls.padX * 2 - info.contentW) / 2);
     const midY = info.y + info.h / 2;
-    for (const m of info.markers) {
-        drawMarker(g, m, cx, midY - MARKER_SIZE / 2, MARKER_SIZE);
-        cx += MARKER_SIZE + MARKER_GAP;
-    }
     const text = svg('text', {
         fill: c.text,
         'font-size': ls.fontSize,
@@ -1337,8 +1736,30 @@ function drawNode(parentEl: Element, info: NodeLayout, exportMode: boolean): SVG
         ts.textContent = line;
         ly += info.lineH;
     }
+    if (node.label) {
+        drawTopicLabel(g, info, !exportMode);
+    }
+    if (node.link) {
+        const linkTitle = svg('title', null, g);
+        linkTitle.textContent = node.link;
+        const linkMarkX = info.x + info.w - 11;
+        const linkMarkY = info.y + 11;
+        if (!exportMode) {
+            // SVG の倍率を打ち消し、隣のトピックや別リンクと干渉しない円形操作領域を置く。
+            const hitRadius = linkHitTargetRadius(info);
+            svg('circle', { class: 'annotation-control link-edit-target',
+                'data-annotation-kind': 'link', 'data-annotation-id': node.id,
+                role: 'button', tabindex: 0, 'aria-label': `${M.toolbar.link}: ${node.text}`,
+                cx: linkMarkX, cy: linkMarkY - 4, r: hitRadius, 'stroke-width': 2 / view.scale,
+                fill: 'transparent', stroke: 'transparent', 'pointer-events': 'all' }, g);
+        }
+        const linkMark = svg('text', { class: exportMode ? null : 'link-marker',
+            'pointer-events': 'none', x: linkMarkX, y: linkMarkY,
+            fill: c.text, 'font-size': 10, 'font-family': FONT_FAMILY }, g);
+        linkMark.textContent = 'L';
+    }
     if (node.note) {
-        drawNoteIcon(g, cx + info.textW + MARKER_GAP, midY - NOTE_ICON_SIZE / 2, NOTE_ICON_SIZE, node.note);
+        drawNoteIcon(g, cx + info.textW + 4, midY - NOTE_ICON_SIZE / 2, NOTE_ICON_SIZE, node.note);
     }
 
     if (!exportMode && info.depth > 0 && node.children.length) {
@@ -1420,8 +1841,15 @@ function render(): void {
     edgesLayer.textContent = '';
     nodesLayer.textContent = '';
     drawEdges(edgesLayer);
+    drawAnnotations(edgesLayer, true);
     for (const info of layout.values()) {
         drawNode(nodesLayer, info, false);
+    }
+    if (relationshipSourceId && layout.has(relationshipSourceId)) {
+        nodesLayer.querySelector('.node[data-id="' + CSS.escape(relationshipSourceId) + '"]')?.classList.add('relationship-source');
+    } else if (relationshipSourceId) {
+        // 始点が削除または折りたたみで見えなくなったら、到達不能な作成モードを解除する。
+        setRelationshipSource(null);
     }
     if (firstRender) {
         firstRender = false;
@@ -1431,6 +1859,7 @@ function render(): void {
     updateSelectionVisual();
     updateToolbar();
     updateNotePanel();
+    if (annotationEditing) positionAnnotationEditor();
     if (editing) {
         if (!layout.has(editing.id)) {
             cancelEdit();
@@ -1459,6 +1888,9 @@ function selectedIds(): string[] {
  */
 function updateSelectionVisual(): void {
     overlayLayer.textContent = '';
+    marqueeRect = null;
+    relationshipPreviewLine = null;
+    clearRelationshipHover();
     for (const el of nodesLayer.querySelectorAll('.node.selected')) {
         el.classList.remove('selected');
     }
@@ -1484,6 +1916,18 @@ function updateSelectionVisual(): void {
     if (ids.length === 1) {
         drawAddButtons(layout.get(ids[0])!);
     }
+    positionContextBar();
+    if (relationshipSourceId && selectedId && selectedId !== relationshipSourceId) {
+        const target = layout.get(selectedId);
+        if (target) {
+            const rect = canvasEl.getBoundingClientRect();
+            updateRelationshipPreview(
+                rect.left + view.tx + (target.x + target.w / 2) * view.scale,
+                rect.top + view.ty + (target.y + target.h / 2) * view.scale,
+                selectedId
+            );
+        }
+    }
 }
 
 /**
@@ -1508,6 +1952,9 @@ function drawAddButtons(info: NodeLayout): void {
         return;
     }
     const d = doc!;
+    // 初期の全体表示やズームで SVG 全体が縮んでも、操作点は画面上で同じ大きさを保つ。
+    const buttonRadius = ADD_BUTTON_RADIUS / view.scale;
+    const buttonGap = ADD_BUTTON_GAP / view.scale;
     const hasToggle = info.depth > 0 && info.node.children.length > 0;
     const toggleExtent = hasToggle ? 1 + toggleWidth(info.node) : 0;
     let child: Point;
@@ -1515,7 +1962,7 @@ function drawAddButtons(info: NodeLayout): void {
     if (d.layout === 'org') {
         child = {
             x: info.x + info.w / 2,
-            y: info.y + info.h + toggleExtent + ADD_BUTTON_GAP + ADD_BUTTON_RADIUS
+            y: info.y + info.h + toggleExtent + buttonGap + buttonRadius
         };
         if (info.parentInfo) {
             sibling = { x: info.x + info.w, y: info.y + info.h / 2 };
@@ -1525,14 +1972,14 @@ function drawAddButtons(info: NodeLayout): void {
         const side = info.depth === 0 ? 1 : info.side;
         const edgeX = side > 0 ? info.x + info.w : info.x;
         const y = info.shape === 'underline' ? info.y + info.h : info.y + info.h / 2;
-        child = { x: edgeX + side * (toggleExtent + ADD_BUTTON_GAP + ADD_BUTTON_RADIUS), y };
+        child = { x: edgeX + side * (toggleExtent + buttonGap + buttonRadius), y };
         if (info.parentInfo) {
             sibling = { x: info.x + info.w / 2, y: info.y + info.h };
         }
     }
-    drawAddButton(child, 'child', M.addButton.child);
+    drawAddButton(child, 'child', M.addButton.child, buttonRadius);
     if (sibling) {
-        drawAddButton(sibling, 'sibling', M.addButton.sibling);
+        drawAddButton(sibling, 'sibling', M.addButton.sibling, buttonRadius);
     }
 }
 
@@ -1541,17 +1988,18 @@ function drawAddButtons(info: NodeLayout): void {
  * @param p - ボタンの中心。
  * @param kind - child は子トピック、sibling は兄弟トピックを追加する。
  * @param label - ツールチップ。
+ * @param radius - 現在の表示倍率を打ち消す文書座標上の半径。
  */
-function drawAddButton(p: Point, kind: 'child' | 'sibling', label: string): void {
+function drawAddButton(p: Point, kind: 'child' | 'sibling', label: string, radius: number): void {
     const color = theme().selection;
     const g = svg('g', { class: 'add-topic', 'data-add': kind }, overlayLayer);
     svg('title', null, g).textContent = label;
-    svg('circle', { cx: p.x, cy: p.y, r: ADD_BUTTON_RADIUS, fill: color, stroke: theme().background, 'stroke-width': 1.5 }, g);
-    const a = ADD_BUTTON_RADIUS * 0.5;
+    svg('circle', { cx: p.x, cy: p.y, r: radius, fill: color, stroke: theme().background, 'stroke-width': 1.5 / view.scale }, g);
+    const a = radius * 0.5;
     svg('path', {
         d: 'M' + (p.x - a) + ',' + p.y + ' H' + (p.x + a) + ' M' + p.x + ',' + (p.y - a) + ' V' + (p.y + a),
-        stroke: '#ffffff',
-        'stroke-width': 1.8,
+        stroke: contrastText(color),
+        'stroke-width': 1.8 / view.scale,
         'stroke-linecap': 'round'
     }, g);
 }
@@ -1569,6 +2017,90 @@ function applyTransform(): void {
     if (editing) {
         positionEditor();
     }
+    if (annotationEditing) {
+        positionAnnotationEditor();
+    }
+    positionContextBar();
+}
+
+/** 書式バーとトピックの間隔（px）。上の「+」ボタンや選択枠と重ならない距離にする。 */
+const CONTEXT_BAR_GAP = 10;
+
+/**
+ * 選択トピックの書式バーを表示・配置する。1 つ以上選択していて、編集中・ドラッグ中・Esc 後でないときに表示する。
+ * 複数選択中は最後に選択したトピック（主選択）の近くに置き、塗り色・文字色は選択中のすべてに適用される（setStyle と同じ）。
+ * 置き場所はトピックの上（中央そろえ）、下（「+」ボタンの下）、右の順に試し、ほかのトピックと重ならない最初の位置を選ぶ。
+ * 隣のトピックを覆うと、そのトピックが見えずクリックも書式バーに奪われるため。キャンバスの端に押し込まれた候補が
+ * 選択トピック自身を覆う場合は、その候補を最後の手段として扱う。どの候補も重なる場合は、重なりの最も少ない位置にする。
+ * 候補はキャンバス内に収め、塗り色の見本にはトピックの現在の塗り色（下線形状ではキャンバスの背景色）を表示する。
+ */
+function positionContextBar(): void {
+    const bar = $('context-bar');
+    const ids = doc ? selectedIds() : [];
+    const info = ids.length ? layout.get(ids[0]) : undefined;
+    if (!info || !addButtonsVisible()) {
+        bar.hidden = true;
+        return;
+    }
+    $('context-swatch').style.background = info.colors.fill === 'none' ? theme().background : info.colors.fill;
+    bar.hidden = false;
+    const c = canvasSize();
+    const s = view.scale;
+    const bw = bar.offsetWidth;
+    const bh = bar.offsetHeight;
+    // トピックの画面上の矩形（キャンバス内の座標）
+    const nx = view.tx + info.x * s;
+    const ny = view.ty + info.y * s;
+    const nw = info.w * s;
+    const nh = info.h * s;
+    const buttonSpace = ADD_BUTTON_RADIUS * 2;
+    const candidates: Point[] = [
+        { x: nx + nw / 2 - bw / 2, y: ny - bh - CONTEXT_BAR_GAP },
+        { x: nx + nw / 2 - bw / 2, y: ny + nh + CONTEXT_BAR_GAP + buttonSpace },
+        { x: nx + nw + CONTEXT_BAR_GAP + buttonSpace * 2, y: ny + nh / 2 - bh / 2 }
+    ].map((p) => ({
+        x: Math.max(4, Math.min(p.x, c.w - bw - 4)),
+        y: Math.max(4, Math.min(p.y, c.h - bh - 4))
+    }));
+    /**
+     * 書式バーをその位置に置いたときの重なりの大きさを数える。
+     * @param p - 書式バーの左上（キャンバス内の座標）。
+     * @returns 重なるほかのトピックの数。選択トピック自身を覆う場合は 1000 を加える。
+     */
+    const overlaps = (p: Point): number => {
+        // 選択トピック自身を覆う候補（キャンバスの端に押し込まれた場合）は、ほかのトピックを覆うより優先度を大きく下げる。
+        // 判定は選択枠の余白（2px）だけ広げた範囲で行う。下と右の候補は「+」ボタンの分だけ離して置くため、ボタンは覆わない
+        const sx = nx - 2;
+        const sy = ny - 2;
+        const sw = nw + 4;
+        const sh = nh + 4;
+        let n = sx < p.x + bw && sx + sw > p.x && sy < p.y + bh && sy + sh > p.y ? 1000 : 0;
+        for (const other of layout.values()) {
+            if (other === info) {
+                continue;
+            }
+            const ox = view.tx + other.x * s;
+            const oy = view.ty + other.y * s;
+            if (ox < p.x + bw && ox + other.w * s > p.x && oy < p.y + bh && oy + other.h * s > p.y) {
+                n++;
+            }
+        }
+        return n;
+    };
+    let best = candidates[0];
+    let bestCount = Infinity;
+    for (const p of candidates) {
+        const n = overlaps(p);
+        if (n < bestCount) {
+            best = p;
+            bestCount = n;
+        }
+        if (n === 0) {
+            break;
+        }
+    }
+    bar.style.left = best.x + 'px';
+    bar.style.top = best.y + 'px';
 }
 
 /**
@@ -1597,6 +2129,7 @@ function fitView(onlyShrink: boolean): void {
     view.tx = c.w / 2 - (b.x + b.w / 2) * s;
     view.ty = c.h / 2 - (b.y + b.h / 2) * s;
     applyTransform();
+    updateSelectionVisual();
 }
 
 /**
@@ -1613,6 +2146,7 @@ function zoomAt(factor: number, sx: number, sy: number): void {
     view.tx = sx - wx * s;
     view.ty = sy - wy * s;
     applyTransform();
+    updateSelectionVisual();
 }
 
 /**
@@ -1773,6 +2307,454 @@ function setSingleSelection(id: string): void {
     selectedId = id;
     extraSelected = new Set();
     addButtonsHidden = false;
+}
+
+/**
+ * 注釈入力欄を既存の表示位置に重ね、クリック位置へカーソルを置く。
+ * @param title - 入力欄のアクセシブル名。
+ * @param initial - 編集開始時の文言。新規作成時は空文字。
+ * @param anchor - マップ上の入力位置と既存 SVG テキスト。
+ * @param save - Enter またはフォーカス移動時の保存処理。拒否する場合は false を返す。
+ * @param remove - 既存項目を削除する処理。新規作成時は省略する。
+ * @param clickX - ポインター操作ならクリックした画面 X 座標。
+ */
+function editAnnotation(title: string, initial: string, anchor: AnnotationEditorAnchor,
+    save: (text: string) => boolean, remove?: () => void, clickX?: number): void {
+    if (annotationEditing && !commitAnnotationEdit()) return;
+    if (editing) commitEdit();
+    annotationEditing = {
+        anchor: anchor.point,
+        align: anchor.align,
+        textTarget: anchor.textTarget,
+        clickX: typeof clickX === 'number' ? clickX : null,
+        save,
+        remove: remove || null
+    };
+    annotationEditorEl.value = initial;
+    annotationEditorEl.setAttribute('aria-label', title);
+    annotationEditorEl.hidden = false;
+    annotationRemoveEl.hidden = !remove;
+    annotationRemoveEl.setAttribute('aria-label', M.dialog.remove);
+    positionAnnotationEditor();
+    annotationEditorEl.focus();
+    const textTarget = anchor.textTarget;
+    const caret = textTarget && typeof clickX === 'number'
+        ? annotationCaretOffset(initial, textTarget, clickX)
+        : initial.length;
+    annotationEditorEl.setSelectionRange(caret, caret);
+}
+
+/** SVG テキストの表示幅とクリック位置から UTF-16 の入力カーソル位置を求める。 */
+function annotationCaretOffset(value: string, target: SVGTextElement, clientX: number): number {
+    const rect = target.getBoundingClientRect();
+    const style = window.getComputedStyle(target);
+    const fontSize = Number.parseFloat(style.fontSize) || 12;
+    measureCtx.font = `${style.fontWeight || '400'} ${fontSize * view.scale}px ${style.fontFamily || FONT_FAMILY}`;
+    const x = clamp(clientX - rect.left, 0, rect.width);
+    let prefix = '';
+    let offset = 0;
+    let previousWidth = 0;
+    for (const character of Array.from(value)) {
+        const next = prefix + character;
+        const nextWidth = measureCtx.measureText(next).width;
+        if (x < (previousWidth + nextWidth) / 2) return offset;
+        prefix = next;
+        offset += character.length;
+        previousWidth = nextWidth;
+    }
+    return value.length;
+}
+
+/** 注釈欄と削除ボタンを表示位置に置く。SVG が再描画された場合は保存済みマップ座標を使う。 */
+function positionAnnotationEditor(): void {
+    if (!annotationEditing) return;
+    const state = annotationEditing;
+    const c = canvasSize();
+    const zoom = view.scale;
+    const target = state.textTarget?.isConnected ? state.textTarget : null;
+    const rect = target?.getBoundingClientRect();
+    const style = target ? window.getComputedStyle(target) : null;
+    const fontSize = (Number.parseFloat(style?.fontSize || '') || 12) * zoom;
+    const fontWeight = style?.fontWeight || '400';
+    const fontFamily = style?.fontFamily || FONT_FAMILY;
+    annotationEditorEl.style.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
+
+    let left: number;
+    let top: number;
+    let width: number;
+    let height: number;
+    if (rect && rect.width > 0 && rect.height > 0) {
+        measureCtx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
+        const textWidth = measureCtx.measureText(annotationEditorEl.value).width;
+        width = Math.max(rect.width + 8, Math.min(360, textWidth + 18));
+        left = state.align === 'middle'
+            ? rect.left - c.left + rect.width / 2 - width / 2
+            : rect.left - c.left - 4;
+        top = rect.top - c.top - 3;
+        height = Math.max(22, rect.height + 6);
+        annotationEditorEl.style.textAlign = state.align === 'middle' ? 'center' : 'left';
+    } else {
+        measureCtx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
+        const textWidth = measureCtx.measureText(annotationEditorEl.value).width;
+        width = Math.max(100, Math.min(360, textWidth + 22));
+        height = Math.max(22, fontSize + 8);
+        left = view.tx + state.anchor.x * zoom - (state.align === 'middle' ? width / 2 : 0);
+        top = view.ty + state.anchor.y * zoom - height / 2;
+        annotationEditorEl.style.textAlign = state.align === 'middle' ? 'center' : 'left';
+    }
+    width = Math.min(width, Math.max(48, c.w - 8));
+    left = clamp(left, 4, Math.max(4, c.w - width - 4));
+    top = clamp(top, 4, Math.max(4, c.h - height - 4));
+    annotationEditorEl.style.left = `${left}px`;
+    annotationEditorEl.style.top = `${top}px`;
+    annotationEditorEl.style.width = `${width}px`;
+    annotationEditorEl.style.height = `${height}px`;
+
+    if (!annotationRemoveEl.hidden) {
+        const removeWidth = annotationRemoveEl.offsetWidth || 52;
+        let removeLeft = left + width + 4;
+        if (removeLeft + removeWidth > c.w - 4) removeLeft = Math.max(4, left - removeWidth - 4);
+        annotationRemoveEl.style.left = `${removeLeft}px`;
+        annotationRemoveEl.style.top = `${top}px`;
+    }
+}
+
+/** 入力内容を保存する。引数が true の場合だけキャンバスへ戻し、検証失敗時は入力欄を維持する。
+ * @param restoreCanvasFocus - true なら呼び出し元からキャンバスへフォーカスを戻し、false なら現在の移動先を保つ。
+ */
+function commitAnnotationEdit(restoreCanvasFocus = true): boolean {
+    const state = annotationEditing;
+    if (!state) return true;
+    if (!state.save(annotationEditorEl.value.trim())) {
+        annotationEditorEl.focus();
+        return false;
+    }
+    annotationEditing = null;
+    annotationEditorEl.hidden = true;
+    annotationRemoveEl.hidden = true;
+    if (restoreCanvasFocus) canvasEl.focus();
+    return true;
+}
+
+/** 入力中の変更を破棄して、キャンバスへ戻る。 */
+function cancelAnnotationEdit(): void {
+    if (!annotationEditing) return;
+    annotationEditing = null;
+    annotationEditorEl.hidden = true;
+    annotationRemoveEl.hidden = true;
+    canvasEl.focus();
+}
+
+/** 入力中の既存注釈を削除し、キャンバスへ戻る。 */
+function removeAnnotationEdit(): void {
+    const remove = annotationEditing?.remove;
+    if (!remove) return;
+    annotationEditing = null;
+    annotationEditorEl.hidden = true;
+    annotationRemoveEl.hidden = true;
+    remove();
+    canvasEl.focus();
+}
+
+annotationEditorEl.addEventListener('input', positionAnnotationEditor);
+annotationEditorEl.addEventListener('keydown', (event) => {
+    event.stopPropagation();
+    if (event.isComposing || event.keyCode === 229) return;
+    if (isSaveKey(event)) {
+        event.preventDefault();
+        requestSave();
+    } else if (event.key === 'Enter') {
+        event.preventDefault();
+        commitAnnotationEdit();
+    } else if (event.key === 'Escape') {
+        event.preventDefault();
+        cancelAnnotationEdit();
+    }
+});
+annotationEditorEl.addEventListener('blur', () => {
+    const token = annotationEditing;
+    setTimeout(() => {
+        if (token && annotationEditing === token && document.activeElement !== annotationEditorEl &&
+            document.activeElement !== annotationRemoveEl) commitAnnotationEdit(false);
+    }, 0);
+});
+for (const type of ['pointerdown', 'wheel', 'dblclick', 'copy', 'cut', 'paste']) {
+    annotationEditorEl.addEventListener(type, (event) => event.stopPropagation());
+}
+annotationRemoveEl.addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+});
+annotationRemoveEl.addEventListener('keydown', (event) => {
+    event.stopPropagation();
+    if (isSaveKey(event)) {
+        event.preventDefault();
+        requestSave();
+    } else if (event.key === 'Escape') {
+        event.preventDefault();
+        cancelAnnotationEdit();
+    }
+});
+annotationRemoveEl.addEventListener('blur', () => {
+    const token = annotationEditing;
+    setTimeout(() => {
+        if (token && annotationEditing === token && document.activeElement !== annotationEditorEl &&
+            document.activeElement !== annotationRemoveEl) commitAnnotationEdit(false);
+    }, 0);
+});
+annotationRemoveEl.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    removeAnnotationEdit();
+});
+
+/**
+ * 囲み枠・要約を選択集合へ付ける。既存項目は表示要素からも直接渡せる。
+ * @param kind - 保存先の囲み枠または要約の配列。
+ * @param existing - クリックされた既存項目。省略時は現在の選択集合を対象にする。
+ */
+function editGroupAnnotation(kind: 'boundaries' | 'summaries', existing?: MapAnnotation,
+    target?: Element, clickX?: number): void {
+    if (!doc) return;
+    const ids = existing ? existing.topicIds : selectedIds();
+    if (!ids.length) return;
+    const list = doc[kind] || [];
+    const same = existing || list.find((item) => item.topicIds.length === ids.length && item.topicIds.every((id) => ids.includes(id)));
+    const anchor = groupAnnotationAnchor(kind, ids);
+    if (!anchor) return;
+    anchor.textTarget = annotationTextTarget(target, kind);
+    editAnnotation(kind === 'boundaries' ? M.toolbar.boundary : M.toolbar.summary, same?.text || '', anchor, (text) => {
+        if (same) {
+            same.text = text;
+            commit();
+        } else if (text) {
+            const targetList = doc![kind] || (doc![kind] = []);
+            targetList.push({ id: genId(), topicIds: ids, text });
+            commit();
+        }
+        return true;
+    }, same ? () => { doc![kind] = list.filter((item) => item !== same); commit(); } : undefined, clickX);
+}
+
+/**
+ * 2トピック間の関連線を作成または編集する。既存項目は表示要素からも直接渡せる。
+ * @param ids - 接続する2つのトピック ID。省略時は選択中の2トピックを使う。
+ * @param existing - クリックされた既存の関連線。
+ */
+function editRelationship(ids = selectedIds(), existing?: MapRelationship, target?: Element, clickX?: number): void {
+    if (!doc) return;
+    if (ids.length !== 2) return;
+    const list = doc.relationships || [];
+    const same = existing || list.find((item) => item.from === ids[0] && item.to === ids[1] || item.from === ids[1] && item.to === ids[0]);
+    const anchor = relationshipAnnotationAnchor(ids, same);
+    if (!anchor) return;
+    anchor.textTarget = annotationTextTarget(target, 'relationship');
+    editAnnotation(M.toolbar.relationship, same?.text || '', anchor, (text) => {
+        if (same) {
+            same.text = text;
+            commit();
+        } else if (text) {
+            const targetList = doc!.relationships || (doc!.relationships = []);
+            targetList.push({ id: genId(), from: ids[0], to: ids[1], text });
+            commit();
+        }
+        return true;
+    }, same ? () => { doc!.relationships = list.filter((item) => item !== same); commit(); } : undefined, clickX);
+}
+
+/**
+ * トピックのラベルまたはリンクを編集する。空欄を保存すると属性を削除する。
+ * @param kind - 編集するトピック属性。
+ * @param topicId - クリックされたトピック ID。省略時は主選択を使う。
+ */
+function editTopicDetail(kind: 'label' | 'link', topicId?: string, target?: Element, clickX?: number): void {
+    const entry = topicId ? index.get(topicId) || null : selected();
+    if (!entry) return;
+    const anchor = topicDetailAnchor(kind, entry);
+    if (!anchor) return;
+    anchor.textTarget = annotationTextTarget(target, kind);
+    editAnnotation(M.toolbar[kind], entry.node[kind] || '', anchor, (text) => {
+        if (kind === 'link' && text && !isSafeLink(text)) {
+            vscode.postMessage({ type: 'error', message: M.errors.invalidLink });
+            return false;
+        }
+        if (text) entry.node[kind] = text;
+        else delete entry.node[kind];
+        commit();
+        return true;
+    }, entry.node[kind] ? () => {
+        delete entry.node[kind];
+        commit();
+    } : undefined, clickX);
+}
+
+/** グループ注釈の入力欄を置く位置を返す。 */
+function groupAnnotationAnchor(kind: 'boundaries' | 'summaries', ids: string[]): AnnotationEditorAnchor | null {
+    const bounds = kind === 'boundaries' ? boundaryBoundsFor(ids) : boundsFor(ids);
+    if (!bounds) return null;
+    if (kind === 'boundaries') {
+        return { point: { x: bounds.x, y: bounds.y - 22 }, align: 'start', textTarget: null };
+    }
+    const bracket = summaryBracketGeometry(bounds);
+    return { point: { x: bracket.labelX, y: bounds.y + bounds.h / 2 }, align: 'start', textTarget: null };
+}
+
+/** 関連線の現在または作成予定のラベル位置を返す。 */
+function relationshipAnnotationAnchor(ids: string[], existing?: MapRelationship): AnnotationEditorAnchor | null {
+    if (!doc || ids.length !== 2) return null;
+    const list = doc.relationships || [];
+    const item = existing || { id: 'annotation-draft', from: ids[0], to: ids[1], text: '' };
+    const existingIndex = existing ? list.indexOf(existing) : -1;
+    const items = existing ? list : [...list, item];
+    const route = relationshipRoutes(items)[existing ? existingIndex : items.length - 1];
+    // 左の縁から出す経路のラベルは右端揃えのため、編集欄は中央揃えで線の近くに出す
+    return route ? { point: { x: route.labelX, y: route.labelY }, align: route.labelAnchor === 'start' ? 'start' : 'middle', textTarget: null } : null;
+}
+
+/** トピックのラベル位置、または他の注釈と重なりにくいリンク入力位置を返す。 */
+function topicDetailAnchor(kind: 'label' | 'link', entry: IndexEntry): AnnotationEditorAnchor | null {
+    const info = layout.get(entry.node.id);
+    if (!info) return null;
+    if (kind === 'label') {
+        return { point: { x: info.x + info.w / 2, y: info.y - TOPIC_LABEL_GAP - topicLabelFontSize(info) / 2 },
+            align: 'middle', textTarget: null };
+    }
+    return { point: { x: info.x + info.w + 8, y: info.y + info.h / 2 }, align: 'start', textTarget: null };
+}
+
+/** クリック対象に含まれる既存注釈テキストを返す。リンクの記号は URL の入力位置ではない。 */
+function annotationTextTarget(target: Element | undefined, kind: string): SVGTextElement | null {
+    if (!target || kind === 'link') return null;
+    const text = target.matches('[data-annotation-text]') ? target :
+        target.closest('[data-annotation-kind]')?.querySelector('[data-annotation-text]');
+    return text instanceof SVGTextElement ? text : null;
+}
+
+/** 描画された注釈をクリックまたはキーボードで開き、同じ項目を表示位置で編集・削除する。 */
+function editExistingAnnotation(kind: 'boundary' | 'summary' | 'relationship' | 'label' | 'link', id: string,
+    target?: Element, clickX?: number): void {
+    if (!doc) return;
+    if (kind === 'label' || kind === 'link') {
+        editTopicDetail(kind, id, target, clickX);
+        return;
+    }
+    if (kind === 'relationship') {
+        const item = doc.relationships?.find((entry) => entry.id === id);
+        if (item) editRelationship([item.from, item.to], item, target, clickX);
+        return;
+    }
+    const collection = kind === 'boundary' ? 'boundaries' : 'summaries';
+    const item = doc[collection]?.find((entry) => entry.id === id);
+    if (item) editGroupAnnotation(collection, item, target, clickX);
+}
+
+/** 関連線モードの始点を設定し、押下状態とキャンバス操作状態へ反映する。 */
+function setRelationshipSource(id: string | null): void {
+    clearRelationshipPreview();
+    for (const el of nodesLayer.querySelectorAll('.node.relationship-source')) {
+        el.classList.remove('relationship-source');
+    }
+    relationshipSourceId = id;
+    $('btn-relationship').setAttribute('aria-pressed', String(id !== null));
+    canvasEl.classList.toggle('relationship-mode', id !== null);
+    if (id) {
+        nodesLayer.querySelector('.node[data-id="' + CSS.escape(id) + '"]')?.classList.add('relationship-source');
+    }
+    updateToolbar();
+}
+
+/** 関連線モードの仮線を更新し、始点以外のホバー中トピックを終点候補として強調する。 */
+function updateRelationshipPreview(clientX: number, clientY: number, targetId: string | null): void {
+    if (!relationshipSourceId) return;
+    const source = layout.get(relationshipSourceId);
+    if (!source) return;
+    if (!relationshipPreviewLine || relationshipPreviewLine.parentNode !== overlayLayer) {
+        relationshipPreviewLine = svg('path', { class: 'relationship-preview', fill: 'none',
+            stroke: theme().selection, 'stroke-linecap': 'round', 'stroke-width': 2 / view.scale,
+            'stroke-dasharray': `${6 / view.scale} ${4 / view.scale}`, 'pointer-events': 'none' }, overlayLayer);
+    }
+    const centerX = source.x + source.w / 2;
+    const centerY = source.y + source.h / 2;
+    const end = toWorld(clientX, clientY);
+    const dx = end.x - centerX;
+    const dy = end.y - centerY;
+    const edgeScale = Math.min(
+        dx === 0 ? Infinity : source.w / 2 / Math.abs(dx),
+        dy === 0 ? Infinity : source.h / 2 / Math.abs(dy)
+    );
+    const offset = Number.isFinite(edgeScale) ? edgeScale : 0;
+    const startX = centerX + dx * offset;
+    const startY = centerY + dy * offset;
+    relationshipPreviewLine.setAttribute('d', `M${startX},${startY} L${end.x},${end.y}`);
+    relationshipPreviewLine.setAttribute('stroke-width', String(2 / view.scale));
+    relationshipPreviewLine.setAttribute('stroke-dasharray', `${6 / view.scale} ${4 / view.scale}`);
+    const candidateId = targetId && targetId !== relationshipSourceId ? targetId : null;
+    if (relationshipHoverId !== candidateId) {
+        clearRelationshipHover();
+        if (candidateId) {
+            nodesLayer.querySelector('.node[data-id="' + CSS.escape(candidateId) + '"]')?.classList.add('relationship-target');
+            relationshipHoverId = candidateId;
+        }
+    }
+}
+
+/** 関連線の終点候補に付けたホバー強調を解除する。 */
+function clearRelationshipHover(): void {
+    if (relationshipHoverId) {
+        nodesLayer.querySelector('.node[data-id="' + CSS.escape(relationshipHoverId) + '"]')?.classList.remove('relationship-target');
+        relationshipHoverId = null;
+    }
+}
+
+/** 関連線モードの仮線と終点強調を破棄する。 */
+function clearRelationshipPreview(): void {
+    relationshipPreviewLine?.remove();
+    relationshipPreviewLine = null;
+    clearRelationshipHover();
+}
+
+/** 関連線コマンドは単一選択で接続先待ちになり、2件選択なら編集欄を開く。 */
+function startOrEditRelationship(): void {
+    if (relationshipSourceId) {
+        setRelationshipSource(null);
+        return;
+    }
+    const ids = selectedIds();
+    if (ids.length === 1) {
+        setRelationshipSource(ids[0]);
+        canvasEl.focus();
+    } else if (ids.length === 2) {
+        editRelationship(ids);
+    }
+}
+
+/** 関連線モード中に接続先をクリックしたとき、編集欄を開いてモードを終了する。 */
+function finishRelationshipAt(targetId: string): void {
+    const sourceId = relationshipSourceId;
+    setRelationshipSource(null);
+    if (!sourceId || sourceId === targetId) return;
+    selectMany([sourceId, targetId]);
+    editRelationship([sourceId, targetId]);
+}
+
+/** 検索語に一致する次のトピックを選択する。折りたたみ中なら祖先を展開する。 */
+function findNext(): void {
+    if (!doc) return;
+    const term = searchInput.value.trim().toLocaleLowerCase();
+    if (!term) return;
+    const matches = [...index.values()].filter((entry) =>
+        (entry.node.text + ' ' + (entry.node.label || '') + ' ' + (entry.node.note || '')).toLocaleLowerCase().includes(term));
+    if (!matches.length) return;
+    const current = matches.findIndex((entry) => entry.node.id === selectedId);
+    const target = matches[(current + 1) % matches.length];
+    let ancestor = target.parent;
+    while (ancestor) {
+        ancestor.collapsed = false;
+        ancestor = index.get(ancestor.id)?.parent || null;
+    }
+    setSingleSelection(target.node.id);
+    commit();
+    ensureVisible(target.node.id);
 }
 
 /**
@@ -2177,42 +3159,6 @@ function setStyle(key: 'fill' | 'color', value: string | null): void {
     commit();
 }
 
-/**
- * 選択中トピックのマーカーを切り替える。同じグループのマーカーは 1 つだけとし、並びは MARKER_DEFS の順に揃える。
- * 複数選択時は、すべてが同じマーカーを持っていれば外し、そうでなければすべてに付ける。
- * @param id - マーカー ID。
- */
-function toggleMarker(id: string): void {
-    const entries = selectedEntries();
-    if (!entries.length) {
-        return;
-    }
-    const group = id.slice(0, id.indexOf('-'));
-    const remove = entries.every((e) => (e.node.markers || []).includes(id));
-    for (const sel of entries) {
-        let list = (sel.node.markers || []).slice();
-        if (remove) {
-            list = list.filter((m) => m !== id);
-        } else if (!list.includes(id)) {
-            // 同じグループのマーカーは 1 つだけ
-            list = list.filter((m) => m.slice(0, m.indexOf('-')) !== group);
-            list.push(id);
-            const order = MARKER_DEFS.map((m) => m.id);
-            list.sort((a, b) => {
-                const ia = order.indexOf(a);
-                const ib = order.indexOf(b);
-                return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib);
-            });
-        }
-        if (list.length) {
-            sel.node.markers = list;
-        } else {
-            delete sel.node.markers;
-        }
-    }
-    commit();
-}
-
 // ------------------------------------------------------------------
 // キーボード移動
 // ------------------------------------------------------------------
@@ -2328,6 +3274,7 @@ function startEdit(id: string, initialText?: string, caret: 'select' | 'end' = '
     if (editing) {
         commitEdit();
     }
+    if (annotationEditing) commitAnnotationEdit();
     editing = { id, original: info.node.text, draftSynced: false };
     editorEl.value = initialText !== undefined ? initialText : info.node.text;
     editorEl.style.display = 'block';
@@ -2443,6 +3390,7 @@ function isSaveKey(e: KeyboardEvent): boolean {
  * VS Code 標準の保存に任せると、反映前の内容が保存される場合があるため。
  */
 function requestSave(): void {
+    if (!commitAnnotationEdit()) return;
     syncEditDraft();
     flushNote();
     flushProps();
@@ -2539,13 +3487,19 @@ for (const type of ['pointerdown', 'wheel', 'dblclick', 'copy', 'cut', 'paste'])
 // ------------------------------------------------------------------
 /**
  * ドラッグ中の位置にあるドロップ先を探す。ドラッグ中のトピック自身と子孫は除く。
- * 中心トピックは常に子として、それ以外は端 25% なら兄弟として前後、中央なら子として扱う。
+ * 中心トピックとフリートピックの最上位は常に子として扱う。
+ * ドラッグ中のトピックと同じ親を持つ兄弟の上では、並べ替えを優先する。兄弟の並ぶ方向（左右展開では縦、組織図では横）の
+ * 前半なら前、後半なら後に入れ、兄弟の展開方向側の端（SIBLING_CHILD_ZONE の割合。左右展開では外側、組織図では下側）
+ * に落としたときだけ子にする。上下（組織図では左右）に動かして入れ替える操作が、子への移動に化けないようにするため。
+ * それ以外のトピックでは、端 25% なら兄弟として前後、中央なら子として扱う。
  * @param wx - マインドマップの X 座標。
  * @param wy - マインドマップの Y 座標。
  * @param dragId - ドラッグ中のトピック ID。
  * @returns ドロップ先。該当なしなら null。
  */
 function findDropTarget(wx: number, wy: number, dragId: string): DropTarget | null {
+    const dragParent = index.get(dragId)?.parent || null;
+    const org = doc!.layout === 'org';
     for (const info of layout.values()) {
         if (isDescendantOrSelf(dragId, info.node.id)) {
             continue;
@@ -2558,11 +3512,52 @@ function findDropTarget(wx: number, wy: number, dragId: string): DropTarget | nu
             // 中心トピックとフリートピックの最上位は兄弟を持たないため、子としてだけ受け付ける
             return { id: info.node.id, zone: 'child' };
         }
+        if (dragParent && info.parentInfo.node === dragParent) {
+            // 兄弟の上: 並ぶ方向の前半・後半で前後に入れ、展開方向側の端だけ子にする
+            const box = { id: info.node.id, x: info.x, y: info.y, w: info.w, h: info.h, side: info.side };
+            return { id: info.node.id, zone: siblingDropZone(box, wx, wy, org, SIBLING_CHILD_ZONE) };
+        }
         const rel = doc!.layout === 'org' ? (wx - info.x) / info.w : (wy - info.y) / info.h;
         const zone: DropZone = rel < 0.25 ? 'before' : rel > 0.75 ? 'after' : 'child';
         return { id: info.node.id, zone };
     }
     return null;
+}
+
+/**
+ * 兄弟の上に落としたとき、子にする領域の割合。兄弟の展開方向側の端（左右展開では外側、組織図では下側）のこの割合だけを子にし、
+ * 残りは並べ替えにする。
+ */
+const SIBLING_CHILD_ZONE = 0.3;
+/**
+ * 兄弟の列とみなす範囲を、列の外側へ広げる幅（画面上の px）。少し横にずれても並べ替えのままにする。
+ * 表示倍率に左右されないよう、判定ではマインドマップの座標へ換算（view.scale で割る）して使う。
+ */
+const SIBLING_BAND_MARGIN = 24;
+
+/**
+ * トピックの上でないドロップ位置を、兄弟の間への並べ替えとして解釈する。
+ * 左右展開では同じ側の兄弟の縦の列、組織図では横の行を「列」とし、ドロップ位置が列の横方向（組織図では縦方向）の範囲内なら、
+ * 上下（組織図では左右）にどれだけ離れていても、列の方向で最も近い兄弟の前後に入れる（判定は drag-geometry の siblingSlot）。
+ * 上下への移動は並べ替えを優先し、列から横へ離れたときだけフリートピックにするため。
+ * マインドマップの主トピックは中心の左右に分かれるため、同じ側の兄弟だけを列にする。反対側へ移すときは、反対側のトピックの上に落とす。
+ * 中心トピックとフリートピックの最上位は兄弟を持たないため対象外（フリートピックは位置の移動になる）。
+ * @param wx - ドロップ位置の X 座標（マインドマップの座標）。
+ * @param wy - ドロップ位置の Y 座標。
+ * @param dragId - ドラッグ中のトピック ID。
+ * @returns 兄弟の前後のドロップ先。列の範囲内だが兄弟がいなければ 'stay'（何もしない）。列の範囲外なら null（フリートピックにする）。
+ */
+function siblingSlotTarget(wx: number, wy: number, dragId: string): DropTarget | 'stay' | null {
+    const entry = index.get(dragId);
+    const self = layout.get(dragId);
+    if (!entry || !entry.parent || !self) {
+        return null;
+    }
+    const column = entry.parent.children
+        .map((c) => layout.get(c.id))
+        .filter((info): info is NodeLayout => !!info && info.side === self.side)
+        .map((info) => ({ id: info.node.id, x: info.x, y: info.y, w: info.w, h: info.h, side: info.side }));
+    return siblingSlot(column, dragId, wx, wy, doc!.layout === 'org', SIBLING_BAND_MARGIN / view.scale);
 }
 
 /**
@@ -2615,8 +3610,8 @@ function drawDropIndicator(target: DropTarget | null): void {
 
 svgEl.addEventListener('pointerdown',
     /**
-     * キャンバス上の押下。トグルなら折りたたみ、トピックなら選択（2 回目のクリックで編集開始）とドラッグ準備、
-     * 背景ならパンを開始する。中ボタンは常にパンとして扱う。
+     * キャンバス上の押下。トグルなら折りたたみ、トピックなら選択と移動準備、背景の左ドラッグなら範囲選択、
+     * 中ボタンならパンを開始する。背景のクリックとダブルクリックは選択解除・フリートピック作成に使う。
      * @param e - ポインタイベント。
      */
     (e) => {
@@ -2624,6 +3619,10 @@ svgEl.addEventListener('pointerdown',
             return;
         }
         closePopovers();
+        if (annotationEditing && !commitAnnotationEdit()) {
+            e.preventDefault();
+            return;
+        }
         if (editing) {
             commitEdit();
         }
@@ -2648,9 +3647,34 @@ svgEl.addEventListener('pointerdown',
             return;
         }
         const nodeEl = target.closest('[data-id]');
+        if (relationshipSourceId && nodeEl && e.button === 0) {
+            e.preventDefault();
+            finishRelationshipAt(nodeEl.getAttribute('data-id')!);
+            return;
+        }
+        const annotationEl = target.closest('[data-annotation-kind]');
+        if (annotationEl && e.button === 0) {
+            e.preventDefault();
+            const kind = annotationEl.getAttribute('data-annotation-kind') as 'boundary' | 'summary' | 'relationship' | 'label' | 'link';
+            const id = annotationEl.getAttribute('data-annotation-id');
+            const entry = kind === 'link' ? index.get(id || '') : undefined;
+            if (kind === 'link' && e.altKey && entry?.node.link) {
+                vscode.postMessage({ type: 'openLink', url: entry.node.link });
+            } else if (id) {
+                editExistingAnnotation(kind, id, target, e.clientX);
+            }
+            return;
+        }
+        if (relationshipSourceId && !nodeEl) {
+            setRelationshipSource(null);
+        }
         if (nodeEl && e.button === 0) {
             e.preventDefault();
             const id = nodeEl.getAttribute('data-id')!;
+            if (e.altKey && index.get(id)?.node.link) {
+                vscode.postMessage({ type: 'openLink', url: index.get(id)!.node.link! });
+                return;
+            }
             if (e.ctrlKey || e.metaKey || e.shiftKey) {
                 // XMind と同じく、Ctrl / Shift+クリックで選択に追加・解除する（ドラッグは開始しない）
                 lastNodeDown = { id: null, time: 0, x: 0, y: 0 };
@@ -2672,13 +3696,21 @@ svgEl.addEventListener('pointerdown',
             if (target.closest('.note-icon')) {
                 openNotePanel();
             }
-            pointer = { mode: 'node', id, startX: e.clientX, startY: e.clientY, dragging: false, target: null, pointerId: e.pointerId };
+            pointer = { mode: 'node', id, startX: e.clientX, startY: e.clientY, dragging: false, target: null, stay: false, pointerId: e.pointerId };
             svgEl.setPointerCapture(e.pointerId);
             return;
         }
         e.preventDefault();
         lastNodeDown = { id: null, time: 0, x: 0, y: 0 };
+        if (e.button === 1) {
+            lastBlankDown = { time: 0, x: 0, y: 0 };
+            pointer = { mode: 'pan', lastX: e.clientX, lastY: e.clientY, pointerId: e.pointerId };
+            canvasEl.classList.add('panning');
+            svgEl.setPointerCapture(e.pointerId);
+            return;
+        }
         if (e.button === 0) {
+            const start = toWorld(e.clientX, e.clientY);
             const now = Date.now();
             if (now - lastBlankDown.time < DOUBLE_CLICK_MS &&
                 Math.hypot(e.clientX - lastBlankDown.x, e.clientY - lastBlankDown.y) < DRAG_THRESHOLD) {
@@ -2688,21 +3720,56 @@ svgEl.addEventListener('pointerdown',
                 return;
             }
             lastBlankDown = { time: now, x: e.clientX, y: e.clientY };
-            select(null);
+            pointer = {
+                mode: 'marquee',
+                start,
+                end: start,
+                startClientX: e.clientX,
+                startClientY: e.clientY,
+                dragging: false,
+                pointerId: e.pointerId,
+                additive: e.ctrlKey || e.metaKey
+            };
+            svgEl.setPointerCapture(e.pointerId);
         }
-        pointer = { mode: 'pan', lastX: e.clientX, lastY: e.clientY, pointerId: e.pointerId };
-        canvasEl.classList.add('panning');
-        svgEl.setPointerCapture(e.pointerId);
+    });
+
+svgEl.addEventListener('keydown',
+    /** SVG 注釈のフォーカス操作は Enter / Space で表示位置のインライン編集を開始する。 */
+    (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        const target = (e.target as Element).closest('[data-annotation-kind]');
+        if (!target) return;
+        const kind = target.getAttribute('data-annotation-kind') as 'boundary' | 'summary' | 'relationship' | 'label' | 'link';
+        const id = target.getAttribute('data-annotation-id');
+        if (!id) return;
+        e.preventDefault();
+        e.stopPropagation();
+        editExistingAnnotation(kind, id, target);
     });
 
 svgEl.addEventListener('pointermove',
     /**
-     * パン中は表示位置を動かし、トピック押下中はしきい値を超えたらドラッグを開始してドロップ先を表示する。
-     * 中心トピックはドラッグできないため、パンへ切り替える。
+     * パン中は表示位置を動かし、範囲選択はしきい値後に矩形を描き、トピック押下中は移動先を表示する。
+     * 中心トピックは移動できないため、左ドラッグでは位置を変えない。
      * @param e - ポインタイベント。
-     */
+    */
     (e) => {
+        if (relationshipSourceId) {
+            const hoveredNode = (e.target as Element).closest<SVGGElement>('.node[data-id]');
+            updateRelationshipPreview(e.clientX, e.clientY, hoveredNode?.getAttribute('data-id') || null);
+        }
         if (!pointer || e.pointerId !== pointer.pointerId) {
+            return;
+        }
+        if (pointer.mode === 'marquee') {
+            if (!pointer.dragging && Math.hypot(e.clientX - pointer.startClientX, e.clientY - pointer.startClientY) < DRAG_THRESHOLD) {
+                return;
+            }
+            pointer.dragging = true;
+            canvasEl.classList.add('selecting-area');
+            pointer.end = toWorld(e.clientX, e.clientY);
+            drawMarquee(pointer);
             return;
         }
         if (pointer.mode === 'pan') {
@@ -2719,9 +3786,12 @@ svgEl.addEventListener('pointermove',
             }
             const info = index.get(pointer.id);
             if (!info || isCentral(info)) {
-                // 中心トピックは移動できないのでパンとして扱う
-                pointer = { mode: 'pan', lastX: e.clientX, lastY: e.clientY, pointerId: e.pointerId };
-                canvasEl.classList.add('panning');
+                // 中心トピックは移動できない。左ボタン操作でキャンバスのパンへ切り替えない。
+                pointer = null;
+                lastNodeDown = { id: null, time: 0, x: 0, y: 0 };
+                if (svgEl.hasPointerCapture(e.pointerId)) {
+                    svgEl.releasePointerCapture(e.pointerId);
+                }
                 return;
             }
             pointer.dragging = true;
@@ -2734,13 +3804,18 @@ svgEl.addEventListener('pointermove',
         ghostEl.style.left = e.clientX - c.left + 12 + 'px';
         ghostEl.style.top = e.clientY - c.top + 12 + 'px';
         const w = toWorld(e.clientX, e.clientY);
-        pointer.target = findDropTarget(w.x, w.y, pointer.id);
+        // トピックの上ならそのトピックへ。そうでなければ兄弟の列の範囲内かを調べ、範囲内なら並べ替え（兄弟がいなければ何もしない）
+        const direct = findDropTarget(w.x, w.y, pointer.id);
+        const slot = direct ? null : siblingSlotTarget(w.x, w.y, pointer.id);
+        pointer.target = direct || (slot && slot !== 'stay' ? slot : null);
+        pointer.stay = slot === 'stay';
         drawDropIndicator(pointer.target);
     });
 
 /**
  * ポインタ操作を終了する。ドラッグなしのクリックはダブルクリック判定用に記録し、ドラッグはドロップ先へ移動する。
- * ドロップ先のトピックがない場合は、ドロップ位置のフリートピックにする。
+ * トピックの上でなくても兄弟の列の範囲内なら並べ替え（兄弟がいなければ何もしない）にし、
+ * 列から離れた場所に落としたときだけ、ドロップ位置のフリートピックにする。
  * @param e - ポインタイベント。Esc キーによる中断では null。
  * @param cancelled - 中断なら true。移動もクリック記録も行わない。
  */
@@ -2751,10 +3826,30 @@ function endPointer(e: PointerEvent | null, cancelled: boolean): void {
     const p = pointer;
     pointer = null;
     canvasEl.classList.remove('panning');
+    canvasEl.classList.remove('selecting-area');
     ghostEl.style.display = 'none';
     drawDropIndicator(null);
     if (svgEl.hasPointerCapture && e && svgEl.hasPointerCapture(e.pointerId)) {
         svgEl.releasePointerCapture(e.pointerId);
+    }
+    if (p.mode === 'marquee') {
+        if (p.dragging) {
+            lastBlankDown = { time: 0, x: 0, y: 0 };
+        }
+        if (!cancelled) {
+            if (p.dragging) {
+                const x1 = Math.min(p.start.x, p.end.x), x2 = Math.max(p.start.x, p.end.x);
+                const y1 = Math.min(p.start.y, p.end.y), y2 = Math.max(p.start.y, p.end.y);
+                const hits = [...layout.values()].filter((item) => item.x < x2 && item.x + item.w > x1 && item.y < y2 && item.y + item.h > y1).map((item) => item.node.id);
+                if (hits.length) selectMany(p.additive ? [...new Set([...selectedIds(), ...hits])] : hits);
+                else if (!p.additive) select(null);
+            } else if (!p.additive) {
+                // 背景の単クリックは既存の選択解除として扱い、範囲選択にはしない。
+                select(null);
+            }
+        }
+        updateSelectionVisual();
+        return;
     }
     if (!cancelled && p.mode === 'node' && !p.dragging && e) {
         // クリック完了を記録 (ダブルクリック判定用)
@@ -2762,13 +3857,30 @@ function endPointer(e: PointerEvent | null, cancelled: boolean): void {
     }
     if (!cancelled && p.mode === 'node' && p.dragging && p.target) {
         moveNode(p.id, p.target.id, p.target.zone);
-    } else if (!cancelled && p.mode === 'node' && p.dragging && e) {
-        // トピックのない場所へのドロップ: XMind と同じくフリートピックにする（フリートピックなら位置を変える）
+    } else if (!cancelled && p.mode === 'node' && p.dragging && e && !p.stay) {
+        // 兄弟の列から離れた場所へのドロップ: XMind と同じくフリートピックにする（フリートピックなら位置を変える）
         moveToFloating(p.id, toWorld(e.clientX, e.clientY));
     } else if (p.mode === 'node' && p.dragging) {
         // 移動しなかったドラッグでは再描画されないため、隠したトピック追加ボタンを戻す
         updateSelectionVisual();
     }
+}
+
+/**
+ * ドラッグ中は選択矩形だけの属性を更新し、文書と既存ノード表示は変更しない。
+ * @param p - 選択開始点と現在点を持つポインター状態。
+ */
+function drawMarquee(p: MarqueePointer): void {
+    const x = Math.min(p.start.x, p.end.x), y = Math.min(p.start.y, p.end.y);
+    if (!marqueeRect) {
+        marqueeRect = svg('rect', { class: 'selection-marquee', fill: theme().selection,
+            'fill-opacity': 0.12, stroke: theme().selection, 'stroke-width': 1,
+            'pointer-events': 'none' }, overlayLayer);
+    }
+    marqueeRect.setAttribute('x', String(x));
+    marqueeRect.setAttribute('y', String(y));
+    marqueeRect.setAttribute('width', String(Math.abs(p.end.x - p.start.x)));
+    marqueeRect.setAttribute('height', String(Math.abs(p.end.y - p.start.y)));
 }
 
 svgEl.addEventListener('pointerup', (e) => endPointer(e, false));
@@ -2798,7 +3910,7 @@ canvasEl.addEventListener('wheel',
 // ------------------------------------------------------------------
 document.addEventListener('keydown',
     /**
-     * キャンバス上のキー操作。編集中・入力欄・IME 変換中は処理しない。キー割り当ては XMind に合わせる。
+ * キャンバスにフォーカスがあるときだけキー操作を処理する。入力欄・他の操作部品・IME 変換中は介入しない。
      * 処理したキーは preventDefault と stopPropagation を行い、VS Code の Webview が window で受けて
      * ワークベンチへ転送するキーボードショートカット（Ctrl+R、Ctrl+1、Ctrl+= など）と二重に動かないようにする。
      * 処理しないキー（Ctrl+Z / Ctrl+Y / Ctrl+S など）は従来どおり VS Code へ転送させる。
@@ -2812,29 +3924,39 @@ document.addEventListener('keydown',
     });
 
 /**
- * キャンバス上のキー操作を処理する。
+ * キャンバスがフォーカス中のキー操作を処理する。他のコントロールでは何も変更しない。
  * 文字キーや IME の最初のキーでは、選択中トピックの置き換え編集を開始する。
  * @param e - キーイベント。
  * @returns 処理した（既定動作と VS Code への転送を止めるべき）場合は true。IME の最初のキーは既定動作を残すため false。
  */
 function handleCanvasKey(e: KeyboardEvent): boolean {
-    if (!doc || editing || isTextInput(e.target) || e.isComposing) {
-        return false;
-    }
-    const keyTarget = e.target as HTMLElement | null;
-    if (keyTarget && keyTarget.tagName === 'BUTTON' && (e.key === 'Enter' || e.key === ' ')) {
+    if (!doc || editing || document.activeElement !== canvasEl || isTextInput(e.target) || e.isComposing) {
         return false;
     }
     const mod = e.ctrlKey || e.metaKey;
     const key = e.key;
+    if (mod && !e.altKey && (key === 'f' || key === 'F')) {
+        searchInput.focus();
+        searchInput.select();
+        return true;
+    }
     if (key === 'Escape') {
         if (pointer) {
             endPointer(null, true);
+        }
+        if (relationshipSourceId) {
+            setRelationshipSource(null);
         }
         closePopovers();
         // XMind と同じく、Esc でトピック追加ボタンを隠す
         addButtonsHidden = true;
         updateSelectionVisual();
+        return true;
+    }
+
+    if (relationshipSourceId && !mod && !e.altKey && key === 'Enter') {
+        if (selectedId && selectedId !== relationshipSourceId) finishRelationshipAt(selectedId);
+        else setRelationshipSource(null);
         return true;
     }
 
@@ -2880,11 +4002,6 @@ function handleCanvasKey(e: KeyboardEvent): boolean {
         if (sel && !sel.node.collapsed) {
             selectMany(sel.node.children.filter((c) => layout.has(c.id)).map((c) => c.id));
         }
-        return true;
-    }
-    if (mod && !e.shiftKey && !e.altKey && /^[1-9]$/.test(key) && Number(key) <= MAX_PRIORITY) {
-        // 優先度マーカーを付ける・外す
-        toggleMarker('priority-' + key);
         return true;
     }
     if (key === 'Tab' && !mod) {
@@ -3092,7 +4209,8 @@ for (const key of Object.keys(THEMES) as ThemeId[]) {
 }
 
 /**
- * index.html の data-i18n（本文）・data-i18n-title（ツールチップ）・data-i18n-placeholder（入力欄の案内）に
+ * index.html の data-i18n（本文）・data-i18n-title（ツールチップ）・data-i18n-placeholder（入力欄の案内）・
+ * data-i18n-label（ARIA ラベル）に
  * 書かれた辞書キー（`toolbar.addChild` のようなドット区切り）の文言を入れる。辞書にないキーの要素は変更しない。
  */
 function applyStaticTexts(): void {
@@ -3129,7 +4247,73 @@ function applyStaticTexts(): void {
             el.placeholder = text;
         }
     }
+    for (const el of document.querySelectorAll<HTMLElement>('[data-i18n-label]')) {
+        const text = lookup(el.dataset.i18nLabel!);
+        if (text !== undefined) {
+            el.setAttribute('aria-label', text);
+        }
+    }
 }
+
+/**
+ * ツールバーと書式バーのアイコン（16px の線画）。currentColor で描くため、VS Code のテーマの文字色に従う。
+ * キーは HTML の data-icon の値。中身は固定の文字列で、利用者の入力を含まない。
+ */
+const ICONS: Record<string, string> = {
+    undo: '<path d="M6 3 3 6l3 3"/><path d="M3 6h6.5a3.5 3.5 0 0 1 0 7H6"/>',
+    redo: '<path d="m10 3 3 3-3 3"/><path d="M13 6H6.5a3.5 3.5 0 0 0 0 7H10"/>',
+    child: '<rect x="1.5" y="5" width="6.5" height="6" rx="1.5"/><path d="M8 8h2.5"/><path d="M13 5.5v5M10.5 8h5"/>',
+    sibling: '<rect x="3.5" y="1.5" width="9" height="5" rx="1.5"/><path d="M8 6.5v2"/><path d="M8 10v5M5.5 12.5h5"/>',
+    parent: '<rect x="3.5" y="9.5" width="9" height="5" rx="1.5"/><path d="M8 9.5v-2"/><path d="M8 1v5M5.5 3.5h5"/>',
+    floating: '<rect x="1.5" y="5" width="9" height="6.5" rx="1.5" stroke-dasharray="2 1.6"/><path d="M13 1.5v5M10.5 4h5"/>',
+    del: '<path d="M2.5 4.5h11M6 4.5V2.5h4v2M4 4.5l.8 9.5h6.4l.8-9.5"/>',
+    rel: '<path d="M2.5 12.5C3.5 6 9 3.5 13 5.5"/><path d="m10.2 3.6 2.8 1.9-1.6 2.9"/>',
+    boundary: '<rect x="1.5" y="2.5" width="13" height="11" rx="3" stroke-dasharray="2.4 1.8"/>',
+    summary: '<path d="M4 2c2 0 2 1.2 2 3v1.2C6 7.3 6.6 8 7.8 8 6.6 8 6 8.7 6 9.8V11c0 1.8 0 3-2 3"/><path d="M10 8h4.5"/>',
+    label: '<path d="M1.5 3.5h6.5l6 4.5-6 4.5H1.5z"/><circle cx="5" cy="8" r="1.1"/>',
+    link: '<path d="M6.8 9.2a3 3 0 0 0 4.3 0l2-2a3 3 0 0 0-4.3-4.3l-.9.9"/><path d="M9.2 6.8a3 3 0 0 0-4.3 0l-2 2a3 3 0 0 0 4.3 4.3l.9-.9"/>',
+    note: '<rect x="2.5" y="1.5" width="11" height="13" rx="1.5"/><path d="M5 5h6M5 8h6M5 11h3.5"/>',
+    textColor: '<path d="M4 12 8 2.5 12 12M5.5 8.5h5"/>',
+    search: '<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 4 4"/>',
+    next: '<path d="m6 3.5 4.5 4.5L6 12.5"/>',
+    exp: '<path d="M8 2v8.5M5 7.5l3 3 3-3"/><path d="M2.5 11v3h11v-3"/>',
+    panel: '<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 2.5v11"/>',
+    fit: '<path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/>',
+    layout: '<rect x="6" y="6" width="4" height="4" rx="1"/><path d="M10 8h2.5M6 8H3.5"/><rect x="12.5" y="6" width="2.5" height="4" rx=".8"/><rect x="1" y="6" width="2.5" height="4" rx=".8"/>',
+    theme: '<circle cx="8" cy="8" r="6"/><path d="M8 2a6 6 0 0 0 0 12z" fill="currentColor"/>',
+    minus: '<path d="M3.5 8h9"/>',
+    plus: '<path d="M3.5 8h9M8 3.5v9"/>'
+};
+
+/**
+ * data-icon を持つ要素の先頭に、対応する SVG アイコンを入れる。ラベル付きボタンでは文字の前に置く。
+ * 未知のアイコン名は何もしない。初期化時に 1 回だけ呼ぶ。
+ */
+function applyIcons(): void {
+    for (const el of document.querySelectorAll<HTMLElement>('[data-icon]')) {
+        const body = ICONS[el.dataset.icon!];
+        if (body) {
+            el.insertAdjacentHTML('afterbegin', '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" '
+                + 'stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + body + '</svg>');
+        }
+    }
+}
+
+/** プロパティ入力を保存して開閉状態を記録し、キャンバス幅の変化後も同じマップ位置を保つ。 */
+function setPropertiesVisible(visible: boolean): void {
+    if (propertiesVisible === visible) {
+        return;
+    }
+    const previousCanvasWidth = canvasSize().w;
+    flushProps();
+    propertiesVisible = visible;
+    updatePropertyPanel();
+    // 開閉でキャンバス中央が動く分だけパン位置を補正し、表示対象の中心を維持する。
+    view.tx += (canvasSize().w - previousCanvasWidth) / 2;
+    applyTransform();
+}
+
+applyIcons();
 
 /**
  * ツールバーのボタンにクリック処理を登録する。処理後はキャンバスへフォーカスを戻す。
@@ -3140,7 +4324,7 @@ function applyStaticTexts(): void {
 function onClick(id: string, fn: (e: MouseEvent) => void): void {
     $(id).addEventListener('click', (e) => {
         fn(e);
-        if (!isTextInput(document.activeElement) && !editing && !(id === 'btn-style' || id === 'btn-marker')) {
+        if (!isTextInput(document.activeElement) && !editing && id !== 'btn-style') {
             canvasEl.focus();
         }
     });
@@ -3155,13 +4339,156 @@ onClick('btn-add-floating', () => {
     createFloatingTopic(toWorld(c.left + c.w * 0.6, c.top + c.h * 0.65));
 });
 onClick('btn-delete', deleteSelected);
+onClick('btn-boundary', () => editGroupAnnotation('boundaries'));
+onClick('btn-summary', () => editGroupAnnotation('summaries'));
+onClick('btn-relationship', startOrEditRelationship);
+onClick('btn-label', () => editTopicDetail('label'));
+onClick('btn-link', () => editTopicDetail('link'));
+onClick('btn-search-next', findNext);
+searchInput.setAttribute('aria-label', M.toolbar.search);
+searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+        e.preventDefault();
+        findNext();
+    } else if (e.key === 'Escape') {
+        searchInput.value = '';
+        canvasEl.focus();
+    }
+});
 onClick('btn-undo', () => vscode.postMessage({ type: 'undo' }));
 onClick('btn-redo', () => vscode.postMessage({ type: 'redo' }));
 onClick('btn-zoom-in', () => zoomCenter(1.2));
 onClick('btn-zoom-out', () => zoomCenter(1 / 1.2));
 onClick('btn-fit', () => fitView(false));
-onClick('btn-export-png', () => exportImage('png'));
-onClick('btn-export-svg', () => exportImage('svg'));
+/** 書き出し形式のメニュー。 */
+const exportMenu = $('popover-export');
+
+/**
+ * 書き出し形式のメニューを開閉する。開くときはボタンの下に、画面内へ収めて表示する。
+ * @param open - 開くなら true、閉じるなら false。
+ */
+function setExportMenu(open: boolean): void {
+    exportMenu.hidden = !open;
+    $('btn-export').setAttribute('aria-expanded', String(open));
+    if (open) {
+        const r = $('btn-export').getBoundingClientRect();
+        exportMenu.style.left = Math.max(4, Math.min(r.left, window.innerWidth - exportMenu.offsetWidth - 4)) + 'px';
+        exportMenu.style.top = r.bottom + 4 + 'px';
+        // キーボードでもすぐ選べるよう、先頭の項目へフォーカスを移す
+        exportMenu.querySelector<HTMLButtonElement>('button')!.focus();
+    }
+}
+
+exportMenu.addEventListener('keydown',
+    /**
+     * 書き出しメニューのキー操作。上下キーで項目を移動し、Esc で閉じて書き出しボタンへフォーカスを戻す。
+     * メニュー内のキーはキャンバスの操作に使わせないため、処理したキーは伝播を止める。
+     * @param e - キーイベント。
+     */
+    (e) => {
+        const items = Array.from(exportMenu.querySelectorAll<HTMLButtonElement>('button'));
+        const i = items.indexOf(document.activeElement as HTMLButtonElement);
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            const next = (i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+            items[next].focus();
+        } else if (e.key === 'Escape') {
+            setExportMenu(false);
+            $('btn-export').focus();
+        } else {
+            return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+    });
+
+$('toolbar').addEventListener('wheel',
+    /**
+     * 幅が足りずツールバーが横にあふれているとき、縦のホイールで横にスクロールできるようにする。
+     * 横のホイール（トラックパッド）はブラウザの既定の動作に任せる。
+     * @param e - ホイールイベント。
+     */
+    (e) => {
+        const tb = e.currentTarget as HTMLElement;
+        if (tb.scrollWidth > tb.clientWidth && !e.deltaX && e.deltaY) {
+            tb.scrollLeft += e.deltaY;
+            e.preventDefault();
+        }
+    }, { passive: false });
+
+/**
+ * ツールバーが入りきらないときに文字のラベルを隠すボタンの順（先頭から隠す）。
+ * 元に戻す・次へ・全体表示のようにアイコンの意味が広く知られているボタンと、選択中のトピックの横の書式バーからも
+ * 同じ操作ができるメモ・ラベル・リンクを先に隠し、削除はその次とする。
+ * トピックの追加・注釈・エクスポート・プロパティのようにアイコンだけでは分かりにくいボタンのラベルは最後まで残す。
+ * ここにないボタン（拡大・縮小）はもともとアイコンだけで表示する。
+ */
+const TOOLBAR_LABEL_COLLAPSE_ORDER: readonly string[] = [
+    'btn-undo', 'btn-redo', 'btn-search-next', 'btn-fit', 'btn-note', 'btn-label', 'btn-link', 'btn-delete',
+    'btn-properties', 'btn-export', 'btn-add-floating', 'btn-add-parent', 'btn-relationship', 'btn-boundary',
+    'btn-summary', 'btn-add-sibling', 'btn-add-child'
+];
+
+/**
+ * ツールバーの幅に合わせてラベルの表示を決める。いったんすべてのラベルを表示し、横にあふれている間だけ
+ * TOOLBAR_LABEL_COLLAPSE_ORDER の順に tb-compact を付けてラベルを隠す。最後に隠したラベルが大きいと余白が残るため、
+ * 隠したボタンを重要なもの（順の後ろ）から 1 つずつ戻し、あふれるものだけ隠し直して、空いた幅にラベルを戻す。
+ * すべて隠してもあふれる場合は、従来どおり横スクロールで残りを表示する。
+ * ラベルは見えなくするだけで読み上げ名として残り、ツールチップも変わらない。
+ * 判定のためにレイアウトを最大でボタン数の 2 倍だけ読み直すが、呼ぶのはツールバーの幅が変わったときだけである。
+ */
+function fitToolbarLabels(): void {
+    const tb = $('toolbar');
+    const fits = (): boolean => tb.scrollWidth <= tb.clientWidth;
+    const buttons = TOOLBAR_LABEL_COLLAPSE_ORDER
+        .map((id) => document.getElementById(id))
+        .filter((el): el is HTMLElement => el !== null);
+    for (const button of buttons) {
+        button.classList.remove('tb-compact');
+    }
+    const collapsed: HTMLElement[] = [];
+    for (const button of buttons) {
+        if (fits()) {
+            break;
+        }
+        button.classList.add('tb-compact');
+        collapsed.push(button);
+    }
+    if (!fits()) {
+        return;
+    }
+    for (const button of collapsed.reverse()) {
+        button.classList.remove('tb-compact');
+        if (!fits()) {
+            button.classList.add('tb-compact');
+        }
+    }
+}
+
+/**
+ * ツールバーの幅が変わるたびにラベルの表示を決め直す（監視の開始時にも 1 回呼ばれる）。
+ * ラベルの表示を変えてもツールバー自身の大きさは変わらないため、監視の呼び出しが連鎖することはない。
+ * Webview の寿命と同じ間だけ監視し、明示的な解除はしない。
+ */
+new ResizeObserver(() => fitToolbarLabels()).observe($('toolbar'));
+
+$('btn-export').addEventListener('click', () => setExportMenu(exportMenu.hidden !== false));
+onClick('btn-export-png', () => {
+    setExportMenu(false);
+    exportImage('png');
+});
+onClick('btn-export-svg', () => {
+    setExportMenu(false);
+    exportImage('svg');
+});
+onClick('btn-export-drawio', () => {
+    setExportMenu(false);
+    exportImage('drawio');
+});
+for (const el of document.querySelectorAll<HTMLButtonElement>('#context-bar [data-proxy]')) {
+    // 書式バーのメモ・ラベル・リンクは、ツールバーの同じボタンと同じ処理にする
+    el.addEventListener('click', () => $<HTMLButtonElement>(el.dataset.proxy!).click());
+}
+$('ctx-color').addEventListener('click', (e) => togglePopover(stylePopover, e.currentTarget as HTMLElement, buildStylePopover));
 onClick('btn-note', () => {
     if (notePanel.hidden) {
         openNotePanel();
@@ -3171,7 +4498,6 @@ onClick('btn-note', () => {
 });
 onClick('btn-note-close', closeNotePanel);
 onClick('btn-style', (e) => togglePopover(stylePopover, e.currentTarget as HTMLElement, buildStylePopover));
-onClick('btn-marker', (e) => togglePopover(markerPopover, e.currentTarget as HTMLElement, buildMarkerPopover));
 onClick('btn-open-text', () => vscode.postMessage({ type: 'openAsText' }));
 
 selLayout.addEventListener('change', () => {
@@ -3197,7 +4523,14 @@ function updateToolbar(): void {
     $<HTMLButtonElement>('btn-add-parent').disabled = !hasSel || isCentral(sel);
     $<HTMLButtonElement>('btn-delete').disabled = !canDelete;
     $<HTMLButtonElement>('btn-style').disabled = !hasSel;
-    $<HTMLButtonElement>('btn-marker').disabled = !hasSel;
+    $<HTMLButtonElement>('btn-boundary').disabled = !hasSel;
+    $<HTMLButtonElement>('btn-summary').disabled = !hasSel;
+    const relationshipButton = $<HTMLButtonElement>('btn-relationship');
+    const relationshipSelectionCount = selectedIds().length;
+    relationshipButton.disabled = relationshipSelectionCount < 1 || relationshipSelectionCount > 2;
+    relationshipButton.setAttribute('aria-pressed', String(relationshipSourceId !== null));
+    $<HTMLButtonElement>('btn-label').disabled = !hasSel;
+    $<HTMLButtonElement>('btn-link').disabled = !hasSel;
     $('btn-note').classList.toggle('active', !notePanel.hidden);
     updatePropertyPanel();
     if (doc) {
@@ -3211,22 +4544,14 @@ function updateToolbar(): void {
             stylePopover.hidden = true;
         }
     }
-    if (!markerPopover.hidden) {
-        if (hasSel) {
-            buildMarkerPopover();
-        } else {
-            markerPopover.hidden = true;
-        }
-    }
 }
 
 // ---- ポップオーバー ----
 /**
- * スタイルとマーカーのポップオーバーを閉じる。
+ * 開いているスタイルポップオーバーを閉じる。
  */
 function closePopovers(): void {
     stylePopover.hidden = true;
-    markerPopover.hidden = true;
 }
 
 /**
@@ -3257,7 +4582,10 @@ document.addEventListener('pointerdown',
      */
     (e) => {
         const target = e.target as Element;
-        if (target.closest('.popover') || target.closest('#btn-style') || target.closest('#btn-marker')) {
+        if (!target.closest('#popover-export') && !target.closest('#btn-export')) {
+            setExportMenu(false);
+        }
+        if (target.closest('.popover') || target.closest('#btn-style') || target.closest('#ctx-color')) {
             return;
         }
         closePopovers();
@@ -3319,35 +4647,6 @@ function buildStylePopover(): void {
     stylePopover.appendChild(buildSwatchSection(M.style.color, 'color', style.color));
 }
 
-/**
- * マーカーのポップオーバーの内容を選択中トピックに合わせて作り直す。
- */
-function buildMarkerPopover(): void {
-    const sel = selected();
-    if (!sel) {
-        return;
-    }
-    const current = new Set(sel.node.markers || []);
-    markerPopover.textContent = '';
-    for (const group of Object.keys(MARKER_GROUP_LABELS)) {
-        const h = document.createElement('h4');
-        h.textContent = MARKER_GROUP_LABELS[group];
-        markerPopover.appendChild(h);
-        const row = document.createElement('div');
-        row.className = 'marker-row';
-        for (const def of MARKER_DEFS.filter((m) => m.id.startsWith(group + '-'))) {
-            const b = document.createElement('button');
-            b.className = 'marker-btn' + (current.has(def.id) ? ' current' : '');
-            b.title = def.label;
-            const icon = svg('svg', { width: 20, height: 20, viewBox: '0 0 20 20' }, b);
-            drawMarker(icon, def.id, 1, 1, 18);
-            b.addEventListener('click', () => toggleMarker(def.id));
-            row.appendChild(b);
-        }
-        markerPopover.appendChild(row);
-    }
-}
-
 // ---- メモ ----
 /**
  * メモパネルを開く。
@@ -3356,6 +4655,8 @@ function openNotePanel(): void {
     notePanel.hidden = false;
     updateNotePanel();
     updateToolbar();
+    // メモパネルの分だけキャンバスが狭くなるため、書式バーを置き直す
+    positionContextBar();
 }
 
 /**
@@ -3365,6 +4666,7 @@ function closeNotePanel(): void {
     flushNote();
     notePanel.hidden = true;
     updateToolbar();
+    positionContextBar();
 }
 
 /**
@@ -3456,8 +4758,6 @@ const propNote = $<HTMLTextAreaElement>('prop-note');
 const propFill = $<HTMLInputElement>('prop-fill');
 /** 文字色の入力欄。 */
 const propColor = $<HTMLInputElement>('prop-color');
-/** マーカーの選択欄を置く場所。 */
-const propMarkers = $('prop-markers');
 /** 折りたたみのチェックボックス。 */
 const propCollapsed = $<HTMLInputElement>('prop-collapsed');
 /** フリートピックの X 座標。 */
@@ -3469,7 +4769,8 @@ let propTimer: ReturnType<typeof setTimeout> | null = null;
 /** プロパティパネルを表示するか。保存済みの状態を復元し、未保存なら表示する。 */
 let propertiesVisible = savedState.propertiesVisible !== false;
 /** パネル内で既知として扱い、「その他のプロパティ」に出さないトピックのキー。 */
-const PROP_KNOWN_KEYS = ['id', 'text', 'position', 'markers', 'note', 'style', 'collapsed', 'children'];
+// 旧形式 markers は読み書き互換のため既知キーに含めるが、編集 UI には表示しない。
+const PROP_KNOWN_KEYS = ['id', 'text', 'label', 'link', 'position', 'markers', 'note', 'style', 'collapsed', 'children'];
 
 /**
  * 表示位置とプロパティパネルの表示状態を保存する。Webview が再生成されたときに復元する。
@@ -3508,40 +4809,6 @@ function updateColorField(input: HTMLInputElement, value: unknown): void {
 }
 
 /**
- * マーカーのグループごとの選択欄を作り直す。選択欄にフォーカスがある間は、操作中の値を消さないよう作り直さない。
- * @param node - 表示中のトピック。
- */
-function updateMarkerFields(node: Topic): void {
-    if (propMarkers.contains(document.activeElement)) {
-        return;
-    }
-    propMarkers.textContent = '';
-    const current = node.markers || [];
-    for (const group of Object.keys(MARKER_GROUP_LABELS)) {
-        const row = document.createElement('label');
-        row.className = 'prop-marker';
-        const name = document.createElement('span');
-        name.textContent = MARKER_GROUP_LABELS[group];
-        const sel = document.createElement('select');
-        sel.dataset.group = group;
-        const none = document.createElement('option');
-        none.value = '';
-        none.textContent = M.props.none;
-        sel.appendChild(none);
-        for (const def of MARKER_DEFS.filter((m) => m.id.startsWith(group + '-'))) {
-            const opt = document.createElement('option');
-            opt.value = def.id;
-            opt.textContent = def.label;
-            sel.appendChild(opt);
-        }
-        sel.value = current.find((m) => m.startsWith(group + '-')) || '';
-        row.appendChild(name);
-        row.appendChild(sel);
-        propMarkers.appendChild(row);
-    }
-}
-
-/**
  * プロパティパネルを選択中のトピック（複数選択時は最後に選択したトピック）に合わせる。
  * 表示するトピックが変わる場合は、前のトピックの入力途中のテキスト・メモを先に反映する。
  * フォーカスのある入力欄は、再描画で入力中の値を上書きしないよう更新しない。
@@ -3549,6 +4816,7 @@ function updateMarkerFields(node: Topic): void {
 function updatePropertyPanel(): void {
     propPanel.hidden = !propertiesVisible;
     $('btn-properties').classList.toggle('active', propertiesVisible);
+    $('btn-properties').setAttribute('aria-expanded', String(propertiesVisible));
     if (!propertiesVisible) {
         return;
     }
@@ -3578,7 +4846,6 @@ function updatePropertyPanel(): void {
     const style: TopicStyle = n.style || {};
     updateColorField(propFill, style.fill);
     updateColorField(propColor, style.color);
-    updateMarkerFields(n);
     propCollapsed.checked = !!n.collapsed;
     propCollapsed.disabled = isCentral(sel) || !n.children.length;
     const floatingRoot = isFloatingRoot(sel);
@@ -3673,34 +4940,6 @@ function setPropColor(key: 'fill' | 'color', value: string | null): void {
 }
 
 /**
- * 表示中のトピックの、あるグループのマーカーを設定する。同じグループのマーカーは 1 つだけにし、並びは MARKER_DEFS の順に揃える。
- * @param group - マーカーのグループ（priority など）。
- * @param id - 設定するマーカー ID。空文字ならそのグループのマーカーを外す。
- */
-function setPropMarker(group: string, id: string): void {
-    const target = propTarget();
-    if (!target) {
-        return;
-    }
-    const order = MARKER_DEFS.map((m) => m.id);
-    const list = (target.node.markers || []).filter((m) => m.slice(0, m.indexOf('-')) !== group);
-    if (id) {
-        list.push(id);
-    }
-    list.sort((a, b) => {
-        const ia = order.indexOf(a);
-        const ib = order.indexOf(b);
-        return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib);
-    });
-    if (list.length) {
-        target.node.markers = list;
-    } else {
-        delete target.node.markers;
-    }
-    commit();
-}
-
-/**
  * 表示中のフリートピックの位置を入力欄の値にする。数値でない入力は無視する。
  */
 function setPropPosition(): void {
@@ -3740,20 +4979,6 @@ propFill.addEventListener('change', () => setPropColor('fill', propFill.value));
 propColor.addEventListener('change', () => setPropColor('color', propColor.value));
 $('prop-fill-reset').addEventListener('click', () => setPropColor('fill', null));
 $('prop-color-reset').addEventListener('click', () => setPropColor('color', null));
-propMarkers.addEventListener('change',
-    /**
-     * マーカーの選択欄の変更を反映する。選択欄は作り直されるため、親要素で受ける。
-     * @param e - 変更イベント。
-     */
-    (e) => {
-        const sel = e.target as HTMLSelectElement;
-        if (sel.dataset.group) {
-            setPropMarker(sel.dataset.group, sel.value);
-            // 選択欄にフォーカスが残ると作り直しが止まるため、反映後に外す
-            sel.blur();
-            updatePropertyPanel();
-        }
-    });
 propCollapsed.addEventListener('change', () => {
     const target = propTarget();
     if (target && !!target.node.collapsed !== propCollapsed.checked) {
@@ -3763,11 +4988,9 @@ propCollapsed.addEventListener('change', () => {
 propX.addEventListener('change', setPropPosition);
 propY.addEventListener('change', setPropPosition);
 onClick('btn-properties', () => {
-    flushProps();
-    propertiesVisible = !propertiesVisible;
-    saveState();
-    updatePropertyPanel();
+    setPropertiesVisible(!propertiesVisible);
 });
+onClick('btn-properties-close', () => setPropertiesVisible(false));
 
 // ------------------------------------------------------------------
 // エクスポート
@@ -3785,6 +5008,7 @@ function buildExportSvg(): { text: string; w: number; h: number } {
     const root = svg('svg', { width: w, height: h, viewBox: x + ' ' + y + ' ' + w + ' ' + h, version: '1.1' });
     svg('rect', { x, y, width: w, height: h, fill: theme().background }, root);
     drawEdges(svg('g', null, root));
+    drawAnnotations(svg('g', null, root));
     const g = svg('g', null, root);
     for (const info of layout.values()) {
         drawNode(g, info, true);
@@ -3792,13 +5016,154 @@ function buildExportSvg(): { text: string; w: number; h: number } {
     return { text: new XMLSerializer().serializeToString(root), w, h };
 }
 
+/** draw.io の図で注釈の文字に使う大きさ（px）。画面の注釈（drawAnnotationText）と同じにする。 */
+const DRAWIO_ANNOTATION_FONT_SIZE = 12;
+
+/**
+ * 表示中のマインドマップを draw.io で再編集できる図データ（mxfile XML）にする。
+ * 座標は buildExportSvg の画像と同じ（外接矩形に EXPORT_MARGIN の余白を足した左上が原点）にし、draw.io で開いたときの見た目を合わせる。
+ * トピックは角丸の箱（下線形状は下辺だけの線）、親子の線はトピックにつないだ線（組織図は直角、それ以外は曲線）、
+ * ラベルは文字だけの図形、囲み枠は破線の角丸枠、要約は括弧の形の図形と文字、関連線は両端のトピックにつないだ破線にする。
+ * メモは draw.io のツールチップ、リンクは draw.io のリンクとして持たせる。マーカーやメモのアイコンは図データに含めない。
+ * draw.io はツールチップを HTML として表示するため、メモの改行は draw.io 上では 1 行にまとまる（ファイル内のメモの文字はそのまま残る）。
+ * 図形 ID は種類の接頭辞と元の ID を「:」でつなぎ、接頭辞どうしの前方一致で ID が重ならないようにする。
+ * @returns mxfile XML と、表示用 SVG。
+ */
+function buildDrawioExport(): { model: string; svgText: string } {
+    const out = buildExportSvg();
+    const b = layoutBounds();
+    const ox = b.x - EXPORT_MARGIN;
+    const oy = b.y - EXPORT_MARGIN;
+    /**
+     * マインドマップの座標を図の座標へ移す。
+     * @param x - マインドマップの X 座標。
+     * @param y - マインドマップの Y 座標。
+     * @returns 図の座標。
+     */
+    const at = (x: number, y: number): Point => ({ x: x - ox, y: y - oy });
+    const t = theme();
+    const accent = t.annotation;
+    const underlay: DrawioVertex[] = [];
+    const edges: DrawioEdge[] = [];
+    const vertices: DrawioVertex[] = [];
+    /**
+     * 注釈の文字だけの図形を作る。幅は画面と同じフォントで測る。
+     * @param id - 図形 ID。
+     * @param text - 文字。
+     * @param x - 文字の基準 X 座標（マインドマップの座標）。
+     * @param cy - 文字の中央の Y 座標。
+     * @param anchor - start なら x を左端、middle なら中央にする。
+     * @returns 文字の図形。
+     */
+    const annotationText = (id: string, text: string, x: number, cy: number, anchor: 'start' | 'middle'): DrawioVertex => {
+        measureCtx.font = DRAWIO_ANNOTATION_FONT_SIZE + 'px ' + FONT_FAMILY;
+        const w = Math.ceil(measureCtx.measureText(text).width) + 8;
+        const h = DRAWIO_ANNOTATION_FONT_SIZE + 8;
+        const p = at(anchor === 'middle' ? x - w / 2 : x - 4, cy - h / 2);
+        return { id, text, x: p.x, y: p.y, w, h,
+            style: `text;html=0;whiteSpace=nowrap;align=${anchor === 'middle' ? 'center' : 'left'};verticalAlign=middle;`
+                + `fillColor=none;strokeColor=none;fontColor=${accent};fontSize=${DRAWIO_ANNOTATION_FONT_SIZE};` };
+    };
+
+    for (const item of doc!.boundaries || []) {
+        const r = boundaryBoundsFor(item.topicIds);
+        if (!r) continue;
+        const p = at(r.x - 12, r.y - 12);
+        underlay.push({ id: 'boundary:' + item.id, text: '', x: p.x, y: p.y, w: r.w + 24, h: r.h + 24,
+            style: `rounded=1;absoluteArcSize=1;arcSize=28;fillColor=none;strokeColor=${accent};strokeWidth=2;dashed=1;dashPattern=7 4;` });
+        if (item.text) vertices.push(annotationText('boundary-text:' + item.id, item.text, r.x, r.y - 22, 'start'));
+    }
+
+    for (const info of layout.values()) {
+        const id = 'topic:' + info.node.id;
+        const p = at(info.x, info.y);
+        const c = info.colors;
+        const font = `fontColor=${c.text};fontSize=${info.ls.fontSize};fontStyle=${info.ls.fontWeight >= 600 ? 1 : 0};`;
+        const style = info.shape === 'box'
+            ? `rounded=1;absoluteArcSize=1;arcSize=${info.ls.radius * 2};whiteSpace=wrap;html=0;align=center;verticalAlign=middle;`
+              + `fillColor=${c.fill};strokeColor=${c.stroke};strokeWidth=${c.stroke === 'none' ? 0 : 1.5};${font}`
+            : `shape=partialRectangle;top=0;left=0;right=0;bottom=1;whiteSpace=wrap;html=0;align=center;verticalAlign=middle;`
+              + `fillColor=none;strokeColor=${c.branch};strokeWidth=1.5;${font}`;
+        vertices.push({ id, text: info.node.text, x: p.x, y: p.y, w: info.w, h: info.h, style,
+            tooltip: info.node.note || undefined, link: info.node.link || undefined });
+        if (info.node.label) {
+            const fs = topicLabelFontSize(info);
+            const w = Math.ceil(topicLabelWidth(info)) + 8;
+            const lp = at(info.x + info.w / 2 - w / 2, info.y - TOPIC_LABEL_GAP - fs / 2 - (fs + 4) / 2);
+            vertices.push({ id: 'label:' + info.node.id, text: info.node.label, x: lp.x, y: lp.y, w, h: fs + 4,
+                style: `text;html=0;whiteSpace=nowrap;align=center;verticalAlign=middle;fillColor=none;strokeColor=none;`
+                    + `fontColor=${c.branch};fontSize=${fs};fontStyle=1;` });
+        }
+        for (const k of info.kids) {
+            // 接続位置は画面の線と同じ点（parentAnchor・childAnchor）をトピックの幅・高さに対する割合で指定する
+            const pa = parentAnchor(info, k.side);
+            const ca = childAnchor(k);
+            const pin = `exitX=${(pa.x - info.x) / info.w};exitY=${(pa.y - info.y) / info.h};exitDx=0;exitDy=0;`
+                + `entryX=${(ca.x - k.x) / k.w};entryY=${(ca.y - k.y) / k.h};entryDx=0;entryDy=0;`;
+            const line = `endArrow=none;html=0;strokeColor=${k.colors.branch};strokeWidth=${info.depth === 0 ? 2.5 : 1.5};${pin}`;
+            if (doc!.layout === 'org') {
+                const midY = pa.y + ORG_V_GAP / 2;
+                edges.push({ id: 'edge:' + k.node.id, source: id, target: 'topic:' + k.node.id,
+                    style: 'edgeStyle=orthogonalEdgeStyle;rounded=0;' + line, points: [at(pa.x, midY), at(ca.x, midY)] });
+            } else {
+                const mx = pa.x + (ca.x - pa.x) / 2;
+                edges.push({ id: 'edge:' + k.node.id, source: id, target: 'topic:' + k.node.id,
+                    style: 'curved=1;' + line, points: [at(mx, pa.y), at(mx, ca.y)] });
+            }
+        }
+    }
+
+    for (const item of doc!.summaries || []) {
+        const r = boundsFor(item.topicIds);
+        if (!r) continue;
+        const bracket = summaryBracketGeometry(r);
+        // 括弧は上・右・下の 3 辺だけを描く図形にする（画面の括弧と同じ形）
+        const p = at(bracket.lineX - 8, bracket.topY);
+        vertices.push({ id: 'summary:' + item.id, text: '', x: p.x, y: p.y, w: 8, h: bracket.bottomY - bracket.topY,
+            style: `shape=partialRectangle;left=0;top=1;right=1;bottom=1;fillColor=none;strokeColor=${accent};strokeWidth=2;` });
+        if (item.text) vertices.push(annotationText('summary-text:' + item.id, item.text, bracket.labelX, r.y + r.h / 2, 'start'));
+    }
+
+    const relationships = doc!.relationships || [];
+    const routes = relationshipRoutes(relationships);
+    for (const [i, item] of relationships.entries()) {
+        const route = routes[i];
+        const from = layout.get(item.from);
+        const to = layout.get(item.to);
+        if (!route || !from || !to) continue;
+        // 画面の経路（両端のトピックの上下左右いずれかの縁から出してレーンでつなぐ折れ線）の始点・終点を
+        // トピック上の相対位置で接続位置にし、途中の曲がり角をすべて経由点にして同じ形にする
+        const pts = pathPoints(route.path);
+        if (pts.length < 2) continue;
+        const first = pts[0];
+        const last = pts[pts.length - 1];
+        const pin = `exitX=${(first.x - from.x) / from.w};exitY=${(first.y - from.y) / from.h};exitDx=0;exitDy=0;`
+            + `entryX=${(last.x - to.x) / to.w};entryY=${(last.y - to.y) / to.h};entryDx=0;entryDy=0;`;
+        edges.push({ id: 'relationship:' + item.id, text: item.text || '', source: 'topic:' + item.from, target: 'topic:' + item.to,
+            style: `edgeStyle=none;rounded=0;endArrow=none;html=0;dashed=1;dashPattern=4 3;strokeColor=${t.relationship};strokeWidth=2;`
+                + `fontColor=${t.relationship};fontSize=${DRAWIO_ANNOTATION_FONT_SIZE};labelBackgroundColor=${t.background};${pin}`,
+            points: pts.slice(1, -1).map((q) => at(q.x, q.y)) });
+    }
+
+    const model = buildDrawioModel(doc!.root.text.split('\n')[0] || 'Mind map', { underlay, edges, vertices },
+        { width: out.w, height: out.h, background: t.background });
+    return { model, svgText: out.text };
+}
+
 /**
  * 画像を生成して Host へ書き出しを依頼する。PNG は SVG を 2 倍の解像度で Canvas に描いて作る。
+ * drawio は表示用の SVG に draw.io の図データを埋め込んだ `.drawio.svg` にする。
  * PNG の生成に失敗した場合は Host へエラーを送る。
  * @param imageFormat - 画像形式。
  */
-function exportImage(imageFormat: 'png' | 'svg'): void {
+function exportImage(imageFormat: 'png' | 'svg' | 'drawio'): void {
     if (!doc) {
+        return;
+    }
+    if (imageFormat === 'drawio') {
+        const drawio = buildDrawioExport();
+        vscode.postMessage({ type: 'export', format: 'drawio', data: '<?xml version="1.0" encoding="UTF-8"?>\n'
+            + embedDrawioModel(drawio.svgText, drawio.model) });
         return;
     }
     const out = buildExportSvg();
@@ -3907,6 +5272,7 @@ window.addEventListener('resize', () => {
     if (editing) {
         positionEditor();
     }
+    positionContextBar();
 });
 
 vscode.postMessage({ type: 'ready' });

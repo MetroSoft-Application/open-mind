@@ -8,6 +8,9 @@
     "version": { "type": "integer", "description": "File format version." },
     "layout": { "enum": ["mindmap", "logic", "org"], "description": "Map layout: mind map (both sides), logic chart (right), or org chart." },
     "theme": { "enum": ["classic", "rainbow", "business", "dark"], "description": "Color theme." },
+    "boundaries": { "type": "array", "description": "Each boundary automatically includes all descendants of its selected topics.", "items": { "$ref": "#/definitions/annotation" } },
+    "summaries": { "type": "array", "items": { "$ref": "#/definitions/annotation" } },
+    "relationships": { "type": "array", "items": { "$ref": "#/definitions/relationship" } },
     "root": { "$ref": "#/definitions/topic", "description": "The central topic." },
     "floating": {
       "type": "array",
@@ -21,6 +24,14 @@
     }
   },
   "definitions": {
+    "annotation": {
+      "type": "object", "required": ["id", "topicIds", "text"],
+      "properties": { "id": { "type": "string" }, "topicIds": { "type": "array", "items": { "type": "string" } }, "text": { "type": "string" } }
+    },
+    "relationship": {
+      "type": "object", "required": ["id", "from", "to", "text"],
+      "properties": { "id": { "type": "string" }, "from": { "type": "string" }, "to": { "type": "string" }, "text": { "type": "string" } }
+    },
     "topic": {
       "type": "object",
       "required": ["text"],
@@ -38,9 +49,11 @@
         },
         "collapsed": { "type": "boolean", "description": "Whether the subtopics are folded." },
         "note": { "type": "string", "description": "Notes for the topic." },
+        "label": { "type": "string", "description": "Short topic label." },
+        "link": { "type": "string", "pattern": "^(https?://|mailto:)", "description": "External topic link." },
         "markers": {
           "type": "array",
-          "description": "Marker IDs such as priority-1, task-50, flag-red, or star-yellow.",
+          "description": "Legacy marker IDs are retained for compatibility, but are no longer displayed or edited by the UI.",
           "items": { "type": "string" }
         },
         "style": {

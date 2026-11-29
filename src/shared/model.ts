@@ -2,7 +2,7 @@
  * @fileoverview マインドマップ文書（.mindmap）のデータ型と、Extension Host と Webview の双方で使う純粋な変換処理。
  *
  * 実行境界: shared（Extension Host と Webview の両方からバンドルされる）。DOM・VS Code API・Node API に依存しない。
- * 主要な入出力: JSON テキスト <-> MindmapDoc、インデント付きテキスト <-> Topic。
+ * 主要な入出力: JSON テキスト <-> MindmapDoc（囲み枠・要約・関連線を含む）、インデント付きテキスト <-> Topic。
  * 副作用: normalizeDoc は渡されたオブジェクトをその場で書き換える。それ以外は新しい値を返す。
  * 不変条件: 未知のキーは保存時に保持する。保存形式は 2 スペースインデントの JSON に末尾改行 1 つを付ける。
  */
@@ -40,10 +40,14 @@ export interface Topic {
     text: string;
     /** 子トピック。 */
     children: Topic[];
-    /** マーカー ID の一覧（例: `priority-1`）。空の場合は保存しない。 */
+    /** 旧ファイル互換のマーカー ID。編集 UI と描画からは外しているが、正規化後も文字列値を保持して保存する。 */
     markers?: string[];
     /** メモ。空の場合は保存しない。 */
     note?: string;
+    /** トピックに付ける短いラベル。空の場合は保存しない。 */
+    label?: string;
+    /** http(s) または mailto のリンク。無効な値は読み込み時に除去する。 */
+    link?: string;
     /** 個別スタイル。空の場合は保存しない。 */
     style?: TopicStyle;
     /** 折りたたみ状態。true の場合のみ保存する。中心トピックは常に false。 */
@@ -80,12 +84,40 @@ export interface MindmapDoc {
      * 空の場合は保存しない。旧形式（キーなし）の文書はフリートピックなしとして読む。
      */
     floating?: Topic[];
+    /** 選択したトピックとその全子孫を既定で囲む枠。存在しない ID は描画時に無視する。 */
+    boundaries?: MapAnnotation[];
+    /** 選択したトピック群に付ける要約。 */
+    summaries?: MapAnnotation[];
+    /** 二つのトピックを結ぶ関連線。 */
+    relationships?: MapRelationship[];
     /** 定義外のキーを保持するための拡張領域。 */
     [key: string]: unknown;
 }
 
+/** トピック ID の集合に付ける囲み枠または要約。囲み枠は各 ID を起点に子孫も表示へ含める。 */
+export interface MapAnnotation {
+    /** 文書内の識別子。 */
+    id: string;
+    /** 対象トピック ID。 */
+    topicIds: string[];
+    /** 表示する文言。空でもよい。 */
+    text: string;
+}
+
+/** 二つのトピック間の関連線。 */
+export interface MapRelationship {
+    /** 文書内の識別子。 */
+    id: string;
+    /** 始点のトピック ID。 */
+    from: string;
+    /** 終点のトピック ID。 */
+    to: string;
+    /** 線に付ける文言。 */
+    text: string;
+}
+
 /** 保存時に既知として扱うトピックのキー。これ以外のキーは末尾にそのまま書き戻す。 */
-const NODE_KEYS = ['id', 'text', 'position', 'markers', 'note', 'style', 'collapsed', 'children'];
+const NODE_KEYS = ['id', 'text', 'position', 'markers', 'note', 'label', 'link', 'style', 'collapsed', 'children'];
 
 /** 位置の値が不正なフリートピックを並べるときの縦の間隔（px）。位置が重ならないようにする。 */
 const FALLBACK_FLOATING_STEP = 60;
@@ -116,6 +148,22 @@ export function isLayoutId(value: unknown): value is LayoutId {
  */
 export function isThemeId(value: unknown): value is ThemeId {
     return (THEME_IDS as readonly unknown[]).includes(value);
+}
+
+/**
+ * 外部リンクに許可する URL かを判定する。制御文字と空白を拒否し、HTTP(S) はホストを必須にする。
+ * @param value - 文書または入力欄の値。
+ * @returns VS Code の外部リンクとして開ける URL なら true。
+ */
+export function isSafeLink(value: unknown): value is string {
+    if (typeof value !== 'string' || /[\u0000-\u0020]/.test(value)) return false;
+    try {
+        const url = new URL(value);
+        return (url.protocol === 'http:' || url.protocol === 'https:') ? !!url.hostname
+            : url.protocol === 'mailto:' && !!url.pathname;
+    } catch {
+        return false;
+    }
 }
 
 /**
@@ -199,7 +247,8 @@ export class MindmapFormatError extends Error {
  *
  * - id がないトピックには木の位置から決定的な ID（`p0.1.2` 形式）を付け、再読込で選択が外れないようにする。
  * - 重複した id は genId で振り直す。
- * - text は文字列化し、不正な markers・note・style は削除する。collapsed は真偽値に揃える。
+ * - text は文字列化し、不正な旧形式 markers・note・label・link・style は削除する。既存の markers は保持し、collapsed は真偽値に揃える。
+ * - 注釈の配列は形を検査し、不正な要素を除く。参照先 ID が存在しない場合も読み込みは継続する。
  * - 中心トピックは折りたたみ不可とし、layout・theme・version の不正値は既定値に戻す。
  * - floating は配列でなければ削除する。各要素はトピックと同じ規則で正規化し（ID は `f0.1` 形式で補完）、
  *   position が有限の数値の x・y を持たなければ中心トピックの下に縦に並べた位置を与える。
@@ -246,6 +295,12 @@ export function normalizeDoc(raw: unknown): MindmapDoc {
         if (n.note !== undefined && typeof n.note !== 'string') {
             delete n.note;
         }
+        if (n.label !== undefined && typeof n.label !== 'string') {
+            delete n.label;
+        }
+        if (n.link !== undefined && !isSafeLink(n.link)) {
+            delete n.link;
+        }
         if (n.style !== undefined && !isPlainObject(n.style)) {
             delete n.style;
         }
@@ -279,6 +334,18 @@ export function normalizeDoc(raw: unknown): MindmapDoc {
     if (typeof raw.version !== 'number') {
         raw.version = 1;
     }
+    for (const key of ['boundaries', 'summaries'] as const) {
+        if (raw[key] !== undefined) {
+            raw[key] = Array.isArray(raw[key]) ? raw[key].filter((item): item is MapAnnotation =>
+                isPlainObject(item) && typeof item.id === 'string' && Array.isArray(item.topicIds) &&
+                item.topicIds.every((id: unknown) => typeof id === 'string') && typeof item.text === 'string') : [];
+        }
+    }
+    if (raw.relationships !== undefined) {
+        raw.relationships = Array.isArray(raw.relationships) ? raw.relationships.filter((item): item is MapRelationship =>
+            isPlainObject(item) && typeof item.id === 'string' && typeof item.from === 'string' &&
+            typeof item.to === 'string' && typeof item.text === 'string') : [];
+    }
     return raw as MindmapDoc;
 }
 
@@ -293,7 +360,7 @@ function isValidPosition(value: unknown): value is TopicPosition {
 
 /**
  * トピックを保存用のプレーンオブジェクトへ変換する。
- * 既知キーは id, text, position, markers, note, style, collapsed の順に並べ、未知キーを続け、children を最後に置く。
+ * 既知キーは id, text, position, markers, note, label, link, style, collapsed の順に並べ、未知キーを続け、children を最後に置く。markers は旧形式互換のため保持する。
  * position はフリートピックだけが持つ。
  * 空の markers・note・style と false の collapsed は出力しない。
  * @param n - 変換するトピック。
@@ -309,6 +376,12 @@ export function serializeNode(n: Topic): Record<string, unknown> {
     }
     if (n.note) {
         o.note = n.note;
+    }
+    if (n.label) {
+        o.label = n.label;
+    }
+    if (n.link) {
+        o.link = n.link;
     }
     if (n.style && Object.keys(n.style).length) {
         o.style = Object.assign({}, n.style);
@@ -330,7 +403,7 @@ export function serializeNode(n: Topic): Record<string, unknown> {
 
 /**
  * 文書を保存形式のテキストへ変換する。
- * version, layout, theme, 未知キー, root, floating の順に並べ、2 スペースインデントと末尾改行で出力する。
+ * version, layout, theme, 注釈を含む追加キー, root, floating の順に並べ、2 スペースインデントと末尾改行で出力する。
  * floating が空の場合は出力しないため、フリートピックを使わない文書の保存形式は変わらない。
  * @param d - 変換する文書。
  * @returns LF 改行の JSON テキスト。
@@ -382,6 +455,29 @@ export function countDescendants(node: Topic): number {
         c += 1 + countDescendants(ch);
     }
     return c;
+}
+
+/**
+ * 起点トピックと全子孫の ID を木の順で集め、重複を除く。囲み枠の描画範囲を親子まとめて広げるために使う。
+ * @param roots - 起点となるトピック。
+ * @returns 起点を含む ID 一覧。複数の起点で重なる部分木は一度だけ含める。
+ */
+export function collectTopicIdsWithDescendants(roots: readonly Topic[]): string[] {
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    const pending = [...roots].reverse();
+    while (pending.length) {
+        const node = pending.pop()!;
+        if (seen.has(node.id)) {
+            continue;
+        }
+        seen.add(node.id);
+        ids.push(node.id);
+        for (let i = node.children.length - 1; i >= 0; i--) {
+            pending.push(node.children[i]);
+        }
+    }
+    return ids;
 }
 
 /**

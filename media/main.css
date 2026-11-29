@@ -20,28 +20,228 @@ body {
   flex-direction: column;
 }
 
-/* ---------- ツールバー ---------- */
+/* ---------- ツールバー（アイコン帯） ----------
+   高さ 30px の 1 段に固定し、幅が足りないときは折り返さずに横スクロールする（キャンバスの高さを変えないため）。
+   スクロールできることが分かるよう細いスクロールバーを表示し、縦のホイールでも横に動かせるようにする（スクリプト側）。
+   ボタンは塗りのない形にし、ホバー・押下中・フォーカスだけ VS Code のテーマ色で示す。 */
 #toolbar {
   display: flex;
-  flex-wrap: wrap;
+  flex: none;
   align-items: center;
-  gap: 4px 12px;
-  padding: 6px 8px;
+  gap: 2px;
+  height: 30px;
+  padding: 0 6px;
   border-bottom: 1px solid var(--vscode-panel-border, #ddd);
   background: var(--vscode-editorWidget-background, #f3f3f3);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
   user-select: none;
 }
 
-#toolbar .group {
-  display: flex;
-  align-items: center;
-  gap: 4px;
+#toolbar::-webkit-scrollbar {
+  height: 4px;
 }
 
-#toolbar label {
+#toolbar::-webkit-scrollbar-thumb {
+  background: var(--vscode-scrollbarSlider-background, rgba(100, 100, 100, 0.4));
+  border-radius: 2px;
+}
+
+.tb-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 26px;
+  height: 24px;
+  padding: 0 5px;
+  color: var(--vscode-foreground, #333);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+
+.tb-btn:hover:not(:disabled) {
+  background: var(--vscode-toolbar-hoverBackground, rgba(90, 93, 94, 0.31));
+}
+
+.tb-btn:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, #0078d4);
+  outline-offset: -1px;
+}
+
+/* ラベル付きのボタン。ほぼすべてのボタンにラベルを付けるため、アイコンと文字の間と左右の余白を詰めて、
+   ラベルを隠さずに済む幅をできるだけ広くする。 */
+.tb-btn.tb-labeled {
+  gap: 4px;
+  padding: 0 5px 0 4px;
+  font-size: 12px;
+}
+
+/* ツールバーが入りきらないときにスクリプトが付け、ラベルの文字を隠してアイコンだけにする。
+   文字は読み上げ名として残すため display: none にはせず、見た目だけ 1px に切り詰める。 */
+.tb-btn.tb-labeled.tb-compact {
+  padding: 0 5px;
+}
+
+.tb-btn.tb-compact > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
+.tb-btn[aria-pressed="true"],
+.tb-btn.active {
+  background: var(--vscode-toolbar-activeBackground, rgba(99, 102, 103, 0.31));
+  border-color: var(--vscode-focusBorder, #0078d4);
+}
+
+.tb-btn svg {
+  flex: none;
+}
+
+.tb-sep {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--vscode-panel-border, #ddd);
+}
+
+.tb-spacer {
+  flex: 1 0 8px;
+}
+
+.tb-select,
+.tb-search {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 4px 0 7px;
+  color: var(--vscode-foreground, #333);
+  background: var(--vscode-dropdown-background, #fff);
+  border: 1px solid var(--vscode-dropdown-border, #ccc);
+  border-radius: 4px;
+  box-sizing: border-box;
+}
+
+.tb-select select {
+  height: 22px;
+  padding: 0 2px;
+  color: var(--vscode-dropdown-foreground, #222);
+  background: var(--vscode-dropdown-background, #fff);
+  border: 0;
+  outline: none;
+  font-size: 12px;
+}
+
+/* 開いたときの一覧の項目にも VS Code のドロップダウンの配色を使う。
+   選択欄の背景を透明にすると、一覧はブラウザ既定の白い背景にテーマの文字色が重なり、ダークテーマで読めなくなるため。 */
+select option {
+  color: var(--vscode-dropdown-foreground, #222);
+  background: var(--vscode-dropdown-background, #fff);
+}
+
+/* ブラウザ標準の部品（選択欄の一覧、色の選択、スクロールバー）を VS Code のテーマの明暗に合わせて描かせる。
+   VS Code は Webview の body にテーマの種類のクラス（vscode-light / vscode-dark / vscode-high-contrast / vscode-high-contrast-light）を付ける。 */
+body.vscode-light,
+body.vscode-high-contrast-light {
+  color-scheme: light;
+}
+
+body.vscode-dark,
+body.vscode-high-contrast:not(.vscode-high-contrast-light) {
+  color-scheme: dark;
+}
+
+/* 幅はボタンのラベルを隠さずに済む幅を優先して 140px とする（検索語は数語の短いものを想定）。 */
+.tb-search {
+  width: 140px;
+  margin-right: 2px;
+  background: var(--vscode-input-background, #fff);
+  border-color: var(--vscode-input-border, #ccc);
+}
+
+.tb-search #search-input {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  height: 22px;
+  padding: 0;
+  color: var(--vscode-input-foreground, #222);
+  background: transparent;
+  border: 0;
+  outline: none;
+  font: inherit;
+  font-size: 12px;
+  border-radius: 0;
+}
+
+.tb-select:focus-within,
+.tb-search:focus-within {
+  border-color: var(--vscode-focusBorder, #0078d4);
+}
+
+.tb-zoom {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+#toolbar #zoom-label {
+  font-size: 12px;
+}
+
+/* ---------- 選択トピックの書式バー ----------
+   キャンバス上に浮かせ、選択トピックの上・下・右のうち、ほかのトピックや選択トピック自身を覆わない位置にスクリプトが配置する。 */
+#context-bar {
+  position: absolute;
+  z-index: 15;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
+  padding: 3px;
+  color: var(--vscode-foreground, #333);
+  background: var(--vscode-editorWidget-background, #f3f3f3);
+  border: 1px solid var(--vscode-editorWidget-border, var(--vscode-panel-border, #c8c8c8));
+  border-radius: 8px;
+  box-shadow: 0 4px 16px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.3));
+}
+
+#context-bar[hidden] {
+  display: none;
+}
+
+.ctx-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.6));
+}
+
+/* ---------- 書き出しメニュー ---------- */
+.export-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+}
+
+.export-menu[hidden] {
+  display: none;
+}
+
+.export-menu button {
+  text-align: left;
 }
 
 button {
@@ -81,6 +281,19 @@ select {
   text-align: center;
 }
 
+/* 検索とキャンバス上の注釈入力は VS Code の入力色を使う。 */
+#search-input,
+#annotation-editor {
+  font: inherit;
+  color: var(--vscode-input-foreground, #222);
+  background: var(--vscode-input-background, #fff);
+  border: 1px solid var(--vscode-input-border, #888);
+  border-radius: 3px;
+  padding: 3px 6px;
+}
+
+#search-input { width: min(140px, 22vw); }
+
 /* ---------- キャンバス ---------- */
 #main {
   flex: 1;
@@ -88,16 +301,35 @@ select {
   min-height: 0;
 }
 
+/* 背景は左ドラッグの範囲選択を示し、中ボタン操作中だけパンカーソルに切り替える。 */
 #canvas {
   position: relative;
   flex: 1;
   overflow: hidden;
   outline: none;
-  cursor: grab;
+  cursor: crosshair;
 }
 
 #canvas.panning {
   cursor: grabbing;
+}
+
+#canvas.relationship-mode {
+  cursor: crosshair;
+}
+
+/* 関連線の作成中は、選択した始点とホバー中の接続先を区別し、仮線で接続方向を示す。 */
+#canvas.relationship-mode .node.relationship-source,
+#canvas.relationship-mode .node.relationship-target {
+  filter: drop-shadow(0 0 3px var(--vscode-focusBorder, #0078d4));
+}
+
+.relationship-preview {
+  opacity: 0.9;
+}
+
+#canvas.selecting-area {
+  cursor: crosshair;
 }
 
 #mindmap {
@@ -110,6 +342,20 @@ select {
 
 .node {
   cursor: default;
+}
+
+.annotation-control {
+  cursor: pointer;
+}
+
+.annotation-control:hover,
+.annotation-control:focus-visible {
+  filter: drop-shadow(0 0 2px var(--vscode-focusBorder, #0078d4));
+}
+
+.link-edit-target:hover,
+.link-edit-target:focus-visible {
+  stroke: var(--vscode-focusBorder, #0078d4);
 }
 
 .node .note-icon {
@@ -155,6 +401,32 @@ select {
   white-space: pre-wrap;
   word-break: break-all;
   z-index: 10;
+}
+
+/* 注釈は表示位置に入力欄を重ね、編集対象の場所でカーソルを動かせるようにする。 */
+#annotation-editor {
+  position: absolute;
+  display: block;
+  box-sizing: border-box;
+  min-width: 48px;
+  margin: 0;
+  padding: 1px 3px;
+  border: 1px solid var(--vscode-focusBorder, #0078d4);
+  border-radius: 2px;
+  outline: none;
+  z-index: 12;
+}
+
+#annotation-remove {
+  position: absolute;
+  z-index: 13;
+  padding: 2px 6px;
+  font-size: 11px;
+}
+
+#annotation-editor[hidden],
+#annotation-remove[hidden] {
+  display: none;
 }
 
 #drag-ghost {
@@ -292,28 +564,6 @@ select {
   font-size: 11px;
 }
 
-.marker-row {
-  display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
-}
-
-.marker-btn {
-  width: 28px;
-  height: 28px;
-  padding: 3px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: transparent;
-  border: 1px solid transparent;
-}
-
-.marker-btn.current {
-  border-color: var(--vscode-focusBorder, #0078d4);
-  background: rgba(0, 120, 212, 0.12);
-}
-
 /* ---------- エラー表示 ---------- */
 #error-overlay {
   position: fixed;
@@ -363,9 +613,18 @@ select {
 }
 
 .panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   padding: 6px 8px;
   border-bottom: 1px solid var(--vscode-panel-border, #ddd);
   font-weight: 600;
+}
+
+#btn-properties-close {
+  padding: 1px 6px;
+  font-weight: 400;
 }
 
 .prop-body {
@@ -444,14 +703,6 @@ select {
 .prop-xy {
   display: flex;
   gap: 6px;
-}
-
-.prop-marker {
-  display: grid;
-  grid-template-columns: 64px 1fr;
-  align-items: center;
-  gap: 4px;
-  margin-bottom: 4px;
 }
 
 #prop-extra {

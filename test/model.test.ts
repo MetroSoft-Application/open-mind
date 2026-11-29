@@ -3,7 +3,7 @@
  *
  * 検証する仕様: 読込時の正規化（不正値・欠落値・重複 ID）、保存形式（キー順・未知キーの保持・末尾改行）、
  * 改行コードの統一、インデント付きテキストとの相互変換、貼り付け時の ID 振り直し、
- * XMind の操作に対応する木操作（親トピックの挿入、単一トピックの削除、まとめての折りたたみ）、
+ * XMind の操作に対応する木操作（親トピックの挿入、子孫 ID の収集、単一トピックの削除、まとめての折りたたみ）、
  * フリートピック（floating）の正規化・保存と、フリートピックのない旧形式の保存結果が変わらないこと。
  * 回帰リスク: 保存形式の変化による不要な差分、手書きファイルの読込失敗、未知キーの消失。
  */
@@ -11,9 +11,11 @@ import { describe, expect, it } from 'vitest';
 import {
     MindmapFormatError,
     cloneWithNewIds,
+    collectTopicIdsWithDescendants,
     countDescendants,
     createDefaultDoc,
     insertParentTopic,
+    isSafeLink,
     isThemeId,
     normalizeDoc,
     normalizeLineEndings,
@@ -94,6 +96,44 @@ describe('normalizeDoc', () => {
 });
 
 describe('serializeDoc', () => {
+    it('旧形式の markers を保存し、UI から削除してもマップデータを失わない', () => {
+        const text = serializeDoc(normalizeDoc({ root: { id: 'r', text: 'Root', markers: ['priority-1'] } }));
+        expect(JSON.parse(text).root.markers).toEqual(['priority-1']);
+    });
+
+    it('外部リンクは HTTP(S) と mailto のみ許可し、不完全な URL を拒否する', () => {
+        expect(isSafeLink('https://example.com/path')).toBe(true);
+        expect(isSafeLink('mailto:user@example.com')).toBe(true);
+        expect(isSafeLink('http://')).toBe(false);
+        expect(isSafeLink('javascript:alert(1)')).toBe(false);
+        expect(isSafeLink('https://example.com\njavascript:alert(1)')).toBe(false);
+    });
+    it('囲み枠・要約・関連線・ラベル・リンクを保存し、再読込後も保持する', () => {
+        const source = {
+            root: { id: 'r', text: 'Root', label: 'Goal', link: 'https://example.com', children: [{ id: 'a', text: 'A' }] },
+            boundaries: [{ id: 'b1', topicIds: ['a'], text: 'Scope' }],
+            summaries: [{ id: 's1', topicIds: ['a'], text: 'Result' }],
+            relationships: [{ id: 'l1', from: 'r', to: 'a', text: 'relates' }]
+        };
+        const saved = serializeDoc(normalizeDoc(source));
+        const reopened = normalizeDoc(JSON.parse(saved));
+        expect(reopened.root.label).toBe('Goal');
+        expect(reopened.root.link).toBe('https://example.com');
+        expect(reopened.boundaries).toEqual(source.boundaries);
+        expect(reopened.summaries).toEqual(source.summaries);
+        expect(reopened.relationships).toEqual(source.relationships);
+    });
+
+    it('不正な注釈と危険なリンクを読み込み時に除く', () => {
+        const doc = normalizeDoc({ root: { id: 'r', text: 'R', link: 'javascript:alert(1)', label: 5 },
+            boundaries: [{ id: 'ok', topicIds: ['r'], text: '' }, { id: 3, topicIds: [], text: 'bad' }],
+            relationships: [{ id: 'bad', from: 'r', to: 3, text: '' }] });
+        expect(doc.root).not.toHaveProperty('link');
+        expect(doc.root).not.toHaveProperty('label');
+        expect(doc.boundaries).toHaveLength(1);
+        expect(doc.relationships).toEqual([]);
+    });
+
     it('キー順を固定し、未知キーを保持して末尾改行付きで出力する', () => {
         const doc = normalizeDoc(JSON.parse(JSON.stringify({
             root: {
@@ -171,6 +211,15 @@ describe('outline', () => {
         const node: Topic = { id: 'a', text: 'A\n 続き', children: [{ id: 'b', text: 'B', children: [{ id: 'c', text: 'C', children: [] }] }] };
         expect(toOutline(node, 0)).toBe('A 続き\n\tB\n\t\tC');
         expect(countDescendants(node)).toBe(2);
+    });
+});
+
+describe('collectTopicIdsWithDescendants', () => {
+    it('囲み枠の起点トピックから孫までを木の順で含め、重複を除く', () => {
+        const child = t('child', [t('grandchild')]);
+        const parent = t('parent', [child, t('sibling')]);
+        expect(collectTopicIdsWithDescendants([parent, child])).toEqual(['parent', 'child', 'grandchild', 'sibling']);
+        expect(collectTopicIdsWithDescendants([])).toEqual([]);
     });
 });
 

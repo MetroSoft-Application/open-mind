@@ -1,7 +1,7 @@
 {
   "name": "open-mind",
   "displayName": "Open-Mind",
-  "description": "A mind map editor for VS Code with XMind-style keyboard shortcuts, multiple layouts and themes, markers, notes, and PNG/SVG export.",
+  "description": "A mind map editor for VS Code with XMind-style keyboard shortcuts, multiple layouts and themes, notes, and PNG/SVG export.",
   "version": "0.1.0",
   "publisher": "MetroSoft-Application",
   "icon": "resources/icon.png",
@@ -46,8 +46,27 @@
       {
         "command": "openMind.new",
         "title": "Open-Mind: Create a new mind map"
+      },
+      {
+        "command": "openMind.newInFolder",
+        "title": "%command.newInFolder%"
       }
     ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "openMind.newInFolder",
+          "when": "!explorerResourceReadonly",
+          "group": "navigation@10"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "openMind.newInFolder",
+          "when": "false"
+        }
+      ]
+    },
     "configuration": {
       "title": "Open-Mind",
       "properties": {

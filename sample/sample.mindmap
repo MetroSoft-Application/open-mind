@@ -1,0 +1,251 @@
+{
+  "version": 1,
+  "layout": "logic",
+  "theme": "dark",
+  "boundaries": [
+    {
+      "id": "nmwztqz0zzxl261",
+      "topicIds": [
+        "goal",
+        "goal-1",
+        "goal-2",
+        "nmwz4kvxtsq73ly",
+        "nmwz4l0r9hqt9ul",
+        "nmwz71qxbu7hd1z"
+      ],
+      "text": "ｃｃｃｃｃ"
+    }
+  ],
+  "summaries": [
+    {
+      "id": "nmwztrmq2jz5nbb",
+      "topicIds": [
+        "nmwz6ua5guz68f2",
+        "nmwz6uestlzynha",
+        "nmwz6ufyp6uz4ee"
+      ],
+      "text": "ｘｘｘ"
+    }
+  ],
+  "root": {
+    "id": "root",
+    "text": "新製品ローンチ計画",
+    "note": "2027年度上期のローンチに向けた全体像です。\nトピックを選択して「メモ」を開くと詳細を確認できます。",
+    "label": "ｘｘｘ",
+    "children": [
+      {
+        "id": "goal",
+        "text": "目標",
+        "markers": [
+          "priority-1"
+        ],
+        "children": [
+          {
+            "id": "goal-1",
+            "text": "初年度の契約数 500 社",
+            "markers": [
+              "star-yellow"
+            ]
+          },
+          {
+            "id": "goal-2",
+            "text": "解約率 3% 以下",
+            "children": [
+              {
+                "id": "nmwz4kvxtsq73ly",
+                "text": "サブトピック"
+              },
+              {
+                "id": "nmwz4l0r9hqt9ul",
+                "text": "サブトピック"
+              }
+            ]
+          },
+          {
+            "id": "nmwz71qxbu7hd1z",
+            "text": "サブトピック"
+          }
+        ]
+      },
+      {
+        "id": "market",
+        "text": "市場調査",
+        "markers": [
+          "task-100"
+        ],
+        "children": [
+          {
+            "id": "market-1",
+            "text": "競合分析",
+            "children": [
+              {
+                "id": "market-1-1",
+                "text": "A 社: 低価格帯が中心"
+              },
+              {
+                "id": "market-1-2",
+                "text": "B 社: 大企業向けに強み"
+              }
+            ]
+          },
+          {
+            "id": "goal-3",
+            "text": "NPS 40 以上",
+            "note": "四半期ごとに測定する",
+            "children": [
+              {
+                "id": "nmwz4kue9yswx5o",
+                "text": "サブトピック"
+              },
+              {
+                "id": "nmwz4kyhx54qe1d",
+                "text": "サブトピック"
+              },
+              {
+                "id": "nmwz4kzn1w9s9td",
+                "text": "サブトピック"
+              }
+            ]
+          },
+          {
+            "id": "market-2",
+            "text": "顧客インタビュー 20 件",
+            "markers": [
+              "task-100"
+            ]
+          },
+          {
+            "id": "market-3",
+            "text": "想定市場規模の試算"
+          }
+        ]
+      },
+      {
+        "id": "dev",
+        "text": "開発",
+        "markers": [
+          "priority-2",
+          "task-50"
+        ],
+        "children": [
+          {
+            "id": "dev-1",
+            "text": "MVP 実装",
+            "markers": [
+              "task-100"
+            ]
+          },
+          {
+            "id": "dev-2",
+            "text": "β テスト",
+            "markers": [
+              "task-50",
+              "flag-orange"
+            ],
+            "note": "参加企業 10 社。フィードバックは週次で集約する。"
+          }
+        ]
+      },
+      {
+        "id": "marketing",
+        "text": "マーケティング",
+        "markers": [
+          "priority-3"
+        ],
+        "children": [
+          {
+            "id": "mk-1",
+            "text": "Web サイト刷新"
+          },
+          {
+            "id": "mk-2",
+            "text": "プレスリリース"
+          },
+          {
+            "id": "mk-3",
+            "text": "展示会出展",
+            "markers": [
+              "task-0"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "sales",
+        "text": "営業",
+        "collapsed": true,
+        "children": [
+          {
+            "id": "sales-1",
+            "text": "代理店の選定"
+          },
+          {
+            "id": "sales-2",
+            "text": "営業資料の作成"
+          },
+          {
+            "id": "sales-3",
+            "text": "価格表の確定",
+            "markers": [
+              "flag-blue"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "risk",
+        "text": "リスク",
+        "style": {
+          "fill": "#1a1a1a",
+          "color": "#fff3bf"
+        },
+        "children": [
+          {
+            "id": "risk-1",
+            "text": "開発の遅延",
+            "markers": [
+              "priority-1"
+            ]
+          },
+          {
+            "id": "risk-2",
+            "text": "競合の値下げ"
+          }
+        ]
+      },
+      {
+        "id": "nmwztn7q9p50uhm",
+        "text": "主トピック"
+      }
+    ]
+  },
+  "floating": [
+    {
+      "id": "nmwz6ua5guz68f2",
+      "text": "フリートピック",
+      "position": {
+        "x": 632.079263400605,
+        "y": -30.724151719656245
+      },
+      "label": "ｘｘｘ",
+      "children": [
+        {
+          "id": "nmwz6uestlzynha",
+          "text": "サブトピック"
+        },
+        {
+          "id": "nmwz6ufyp6uz4ee",
+          "text": "サブトピック"
+        }
+      ]
+    },
+    {
+      "id": "nmwzujpdw1v0xry",
+      "text": "サブトピック",
+      "position": {
+        "x": 855.7095713813662,
+        "y": 80.17836166810096
+      }
+    }
+  ]
+}

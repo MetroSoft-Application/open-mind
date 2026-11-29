@@ -11,8 +11,9 @@
 import * as crypto from 'crypto';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { DRAWIO_SVG_EXTENSION } from '../shared/drawio';
 import { format, getMessages, resolveLanguage, type Messages, type SupportedLanguage } from '../shared/messages';
-import { createDefaultDoc, normalizeLineEndings, serializeDoc } from '../shared/model';
+import { createDefaultDoc, isSafeLink, normalizeLineEndings, serializeDoc } from '../shared/model';
 import type { HostToWebviewMessage } from '../shared/protocol';
 
 /** Custom Editor の viewType。package.json の contributes.customEditors と一致させる。 */
@@ -23,6 +24,18 @@ const CONFIG_SECTION = 'openMind';
 
 /** 新規作成コマンドの ID。package.json の contributes.commands と一致させる。 */
 const NEW_COMMAND = 'openMind.new';
+
+/**
+ * エクスプローラーの右クリックメニューから、選んだフォルダに新規作成するコマンドの ID。
+ * package.json の contributes.commands と menus（explorer/context）と一致させる。
+ */
+const NEW_IN_FOLDER_COMMAND = 'openMind.newInFolder';
+
+/** 新規作成するファイルの拡張子。customEditors の filenamePattern と一致させる。 */
+const MINDMAP_EXTENSION = '.mindmap';
+
+/** ファイル名に使えない文字（Windows の制限に合わせる）と制御文字。 */
+const INVALID_FILE_NAME = /[\\/:*?"<>|\u0000-\u001f]/;
 
 /** Webview 由来で、まだ変更イベントで確認していないテキストを保持する上限。超えた分は古い順に捨てる。 */
 const MAX_PENDING = 100;
@@ -221,6 +234,11 @@ class MindmapEditorProvider implements vscode.CustomTextEditorProvider {
                     case 'openAsText':
                         await vscode.commands.executeCommand('vscode.openWith', document.uri, 'default');
                         break;
+                    case 'openLink':
+                        if (isSafeLink(msg.url)) {
+                            await vscode.env.openExternal(vscode.Uri.parse(msg.url));
+                        }
+                        break;
                     case 'error':
                         void vscode.window.showErrorMessage(String(msg.message || messages().host.unknownError));
                         break;
@@ -278,35 +296,64 @@ class MindmapEditorProvider implements vscode.CustomTextEditorProvider {
     }
 
     /**
-     * Webview が生成した画像を保存ダイアログで指定された場所へ書き出す。
-     * format が png 以外は svg として扱う。キャンセル時は何もしない。
+     * Webview が生成した画像を保存ダイアログで指定された場所へエクスポートする。
+     * format は png・svg・drawio（draw.io の図データ入りの SVG）。それ以外の値は svg として扱う。キャンセル時は何もしない。
+     * drawio は draw.io が編集可能な図として開けるよう、保存名を必ず `.drawio.svg` で終わらせる
+     * （保存ダイアログの拡張子の候補は 1 段の `svg` しか指定できず、利用者が `.svg` だけを付けることがあるため）。
+     * 補正後の名前のファイルが既にある場合は、上書きしてよいかを確認し、取り消されたら保存しない。
      * @param document - 既定の保存先とファイル名の基準にする文書。未保存文書では既定の保存先を指定しない。
-     * @param msg - 未検証の export メッセージ。data は png なら Base64、svg なら XML テキスト。
+     * @param msg - 未検証の export メッセージ。data は png なら Base64、svg と drawio なら XML テキスト。
      */
     async exportFile(document: vscode.TextDocument, msg: Record<string, unknown>): Promise<void> {
         const m = messages();
-        const imageFormat = msg.format === 'png' ? 'png' : 'svg';
+        const imageFormat = msg.format === 'png' ? 'png' : msg.format === 'drawio' ? 'drawio' : 'svg';
         if (typeof msg.data !== 'string' || msg.data.length === 0) {
             void vscode.window.showErrorMessage(m.host.noExportData);
             return;
         }
         const base = path.basename(document.uri.path, path.extname(document.uri.path)) || 'mindmap';
+        const extension = imageFormat === 'drawio' ? DRAWIO_SVG_EXTENSION : '.' + imageFormat;
         const defaultUri = document.uri.scheme === 'untitled'
             ? undefined
-            : vscode.Uri.joinPath(document.uri, '..', base + '.' + imageFormat);
-        const target = await vscode.window.showSaveDialog({
-            defaultUri,
-            filters: imageFormat === 'png' ? { [m.host.pngFilter]: ['png'] } : { [m.host.svgFilter]: ['svg'] },
-            saveLabel: m.host.exportLabel
-        });
+            : vscode.Uri.joinPath(document.uri, '..', base + extension);
+        const filters = imageFormat === 'png'
+            ? { [m.host.pngFilter]: ['png'] }
+            : imageFormat === 'drawio' ? { [m.host.drawioFilter]: ['svg'] } : { [m.host.svgFilter]: ['svg'] };
+        let target = await vscode.window.showSaveDialog({ defaultUri, filters, saveLabel: m.host.exportLabel });
         if (!target) {
             return;
+        }
+        if (imageFormat === 'drawio' && !target.path.toLowerCase().endsWith(DRAWIO_SVG_EXTENSION)) {
+            const name = path.posix.basename(target.path).replace(/\.svg$/i, '');
+            target = vscode.Uri.joinPath(target, '..', name + DRAWIO_SVG_EXTENSION);
+            // 保存ダイアログの上書き確認は補正前の名前にしか行われないため、補正後の名前が既にあれば改めて確認する
+            if (await this.exists(target)) {
+                const answer = await vscode.window.showWarningMessage(
+                    format(m.host.overwriteConfirm, path.posix.basename(target.path)), { modal: true }, m.host.overwrite);
+                if (answer !== m.host.overwrite) {
+                    return;
+                }
+            }
         }
         const bytes = imageFormat === 'png'
             ? Buffer.from(msg.data, 'base64')
             : Buffer.from(msg.data, 'utf8');
         await vscode.workspace.fs.writeFile(target, bytes);
         void vscode.window.showInformationMessage(format(m.host.exported, target.fsPath));
+    }
+
+    /**
+     * ファイルが存在するかを調べる。
+     * @param uri - 調べるファイル。
+     * @returns 存在すれば true。存在しない、または調べられない場合は false。
+     */
+    async exists(uri: vscode.Uri): Promise<boolean> {
+        try {
+            await vscode.workspace.fs.stat(uri);
+            return true;
+        } catch {
+            return false;
+        }
     }
 
     /**
@@ -372,7 +419,116 @@ async function createNewMindmap(): Promise<void> {
 }
 
 /**
- * 拡張機能を有効化し、Custom Editor、新規作成コマンド、表示言語の設定変更の監視を登録する。
+ * ファイルかフォルダが存在するかを調べる。
+ * @param uri - 調べる場所。
+ * @returns 存在すれば true。存在しない、または調べられない場合は false。
+ */
+async function pathExists(uri: vscode.Uri): Promise<boolean> {
+    try {
+        await vscode.workspace.fs.stat(uri);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * 入力されたファイル名に、拡張子 .mindmap を補う。前後の空白は取り除く。
+ * @param value - 入力されたファイル名。
+ * @returns .mindmap で終わるファイル名。空なら空文字。
+ */
+function toMindmapFileName(value: string): string {
+    const name = value.trim();
+    if (!name) {
+        return '';
+    }
+    return name.toLowerCase().endsWith(MINDMAP_EXTENSION) ? name : name + MINDMAP_EXTENSION;
+}
+
+/**
+ * 新規作成するファイル名を検査する。
+ * @param folder - 作成先のフォルダ。
+ * @param value - 入力されたファイル名（拡張子は省略可）。
+ * @param m - 文言辞書。
+ * @returns 問題があれば利用者向けのメッセージ。問題がなければ undefined。
+ */
+async function validateNewFileName(folder: vscode.Uri, value: string, m: Messages): Promise<string | undefined> {
+    const name = toMindmapFileName(value);
+    if (!name || name === MINDMAP_EXTENSION) {
+        return m.host.newFileEmpty;
+    }
+    if (INVALID_FILE_NAME.test(name) || name === '.' || name === '..') {
+        return m.host.newFileInvalid;
+    }
+    if (await pathExists(vscode.Uri.joinPath(folder, name))) {
+        return format(m.host.newFileExists, name);
+    }
+    return undefined;
+}
+
+/**
+ * フォルダ内で使われていない既定のファイル名を返す（untitled.mindmap、untitled-2.mindmap …）。
+ * @param folder - 作成先のフォルダ。
+ * @returns 既存のファイルと重ならないファイル名。
+ */
+async function availableFileName(folder: vscode.Uri): Promise<string> {
+    for (let i = 1; ; i++) {
+        const name = 'untitled' + (i === 1 ? '' : '-' + i) + MINDMAP_EXTENSION;
+        if (!(await pathExists(vscode.Uri.joinPath(folder, name)))) {
+            return name;
+        }
+    }
+}
+
+/**
+ * エクスプローラーの右クリックメニューから、選んだ場所に既定内容の .mindmap を作成してマインドマップエディタで開く。
+ * フォルダを右クリックした場合はそのフォルダに、ファイルを右クリックした場合はそのファイルと同じフォルダに作る。
+ * 名前の入力欄では、空の名前・使えない文字・同じ名前のファイルを検査し、拡張子 .mindmap は省略できる。
+ * 場所が渡されない場合（キーボードショートカットなど）は、保存ダイアログで場所を選ぶ通常の新規作成にする。キャンセル時は何もしない。
+ * @param resource - 右クリックした場所。
+ * @param fileName - 作成するファイル名。指定すると入力欄を出さずに作成する（統合テストから使う）。
+ */
+async function createMindmapInFolder(resource?: vscode.Uri, fileName?: string): Promise<void> {
+    if (!(resource instanceof vscode.Uri)) {
+        await createNewMindmap();
+        return;
+    }
+    const m = messages();
+    let folder = resource;
+    try {
+        const stat = await vscode.workspace.fs.stat(resource);
+        if (!(stat.type & vscode.FileType.Directory)) {
+            folder = vscode.Uri.joinPath(resource, '..');
+        }
+    } catch {
+        folder = vscode.Uri.joinPath(resource, '..');
+    }
+    let value = fileName;
+    if (typeof value !== 'string') {
+        const initial = await availableFileName(folder);
+        value = await vscode.window.showInputBox({
+            prompt: m.host.newFilePrompt,
+            value: initial,
+            // 拡張子を除いた名前の部分を選択した状態にし、すぐに名前を打ち替えられるようにする
+            valueSelection: [0, initial.length - MINDMAP_EXTENSION.length],
+            validateInput: (v) => validateNewFileName(folder, v, m)
+        });
+        if (value === undefined) {
+            return;
+        }
+    }
+    const problem = await validateNewFileName(folder, value, m);
+    if (problem) {
+        void vscode.window.showErrorMessage(problem);
+        return;
+    }
+    const target = vscode.Uri.joinPath(folder, toMindmapFileName(value));
+    await vscode.workspace.fs.writeFile(target, Buffer.from(createDefaultDocText(m), 'utf8'));
+    await vscode.commands.executeCommand('vscode.openWith', target, VIEW_TYPE);
+}
+
+/**
+ * 拡張機能を有効化し、Custom Editor、新規作成コマンド（コマンドパレット用とエクスプローラーの右クリックメニュー用）、表示言語の設定変更の監視を登録する。
  * 登録は context.subscriptions で破棄される。非表示時も編集中の状態を保つため retainContextWhenHidden を有効にする。
  * @param context - 拡張機能のコンテキスト。
  */
@@ -385,6 +541,7 @@ export function activate(context: vscode.ExtensionContext): void {
         })
     );
     context.subscriptions.push(vscode.commands.registerCommand(NEW_COMMAND, createNewMindmap));
+    context.subscriptions.push(vscode.commands.registerCommand(NEW_IN_FOLDER_COMMAND, createMindmapInFolder));
     context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(
         /**
          * 表示言語の設定が変わったら、開いているエディタの文言を切り替える。

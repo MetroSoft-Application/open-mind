@@ -23,9 +23,11 @@ export type WebviewToHostMessage =
     | { type: 'undo' }
     /** VS Code 標準のやり直し。 */
     | { type: 'redo' }
-    /** 画像の書き出し。png の data は Base64、svg の data は XML テキスト。 */
-    | { type: 'export'; format: 'png' | 'svg'; data: string }
+    /** 画像のエクスポート。png の data は Base64、svg と drawio（draw.io の図データを埋め込んだ .drawio.svg）の data は XML テキスト。 */
+    | { type: 'export'; format: 'png' | 'svg' | 'drawio'; data: string }
     /** 文書をテキストエディタで開き直す依頼。 */
     | { type: 'openAsText' }
+    /** 検証済みの外部リンクを VS Code で開く依頼。Host でも URL を検証する。 */
+    | { type: 'openLink'; url: string }
     /** 利用者へ表示するエラー。 */
     | { type: 'error'; message: string };
