@@ -14,15 +14,15 @@ Choose a layout and theme from the toolbar. These diagrams show the three arrang
 
 **Mind Map** — branches on both sides
 
-![Mind Map layout with branches on both sides](./resources/readme-mindmap.svg)
+![Mind Map layout with branches on both sides](./resources/readme-mindmap.png)
 
 **Logic Chart** — branches to the right
 
-![Logic Chart layout with branches to the right](./resources/readme-logic.svg)
+![Logic Chart layout with branches to the right](./resources/readme-logic.png)
 
 **Org Chart** — hierarchy from top to bottom
 
-![Org Chart layout with topics arranged top to bottom](./resources/readme-org.svg)
+![Org Chart layout with topics arranged top to bottom](./resources/readme-org.png)
 
 New maps use the **Rainbow** theme. **Classic**, **Business**, and **Dark** are also available. Layout and theme are saved with the map.
 
@@ -32,7 +32,7 @@ Select a topic and press `Tab` to add a child, `Enter` to add a sibling, or `Ctr
 
 Drag a topic onto another to make it a child; drop near an edge to place it before or after that topic. Drag topics to reorder them. Double-click the canvas to add an unconnected topic, or drag a topic sideways from its siblings (vertically in Org Chart) to detach it.
 
-![A floating topic separated from the main map](./resources/readme-floating.svg)
+![A floating topic separated from the main map](./resources/readme-floating.png)
 
 Use `Ctrl` or `Shift`+click, or drag across the canvas, to select multiple topics. Paste an indented outline or bullet list to create a branch. Edit topic text in the properties panel or press `F2`.
 
@@ -42,7 +42,7 @@ Select topics and choose **Boundary** or **Summary**. A boundary also includes t
 
 For a **Relationship**, select two topics and click **Relationship**, or select one topic, click **Relationship**, then select the other topic. Click an annotation's text to edit it.
 
-![Boundary around topics, summary, and relationship](./resources/readme-annotations.svg)
+![Boundary around topics, summary, and relationship](./resources/readme-annotations.png)
 
 Edit **Notes** in the properties panel. Add a **Label** or **Link** from the toolbar; links accept `http`, `https`, and `mailto` URLs. Use `Alt`+click to open a topic link. Search with `Ctrl+F` to find topic text, labels, and notes.
 

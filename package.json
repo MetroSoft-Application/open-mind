@@ -5,6 +5,10 @@
   "version": "0.0.1",
   "publisher": "MetroSoft-Application",
   "icon": "resources/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MetroSoft-Application/open-mind.git"
+  },
   "license": "MIT",
   "engines": {
     "vscode": "^1.75.0"

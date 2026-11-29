@@ -1,5 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 330" role="img" aria-label="Logic chart layout example with branches to the right">
-  <rect width="800" height="330" rx="14" fill="#f7f8fb"/>
-  <g fill="none" stroke="#8a95a8" stroke-width="3"><path d="M200 165 C260 165 260 80 314 80M200 165 C260 165 260 165 314 165M200 165 C260 165 260 250 314 250"/><path d="M426 80H528M426 165H528M426 250H528"/></g>
-  <g font-family="Arial, sans-serif" text-anchor="middle" font-size="18"><rect x="78" y="136" width="122" height="58" rx="12" fill="#293042"/><text x="139" y="172" fill="white">Project</text><rect x="314" y="58" width="112" height="44" rx="8" fill="#e6ad17"/><text x="370" y="86" fill="#202735">Plan</text><rect x="314" y="143" width="112" height="44" rx="8" fill="#45aa69"/><text x="370" y="171" fill="white">Build</text><rect x="314" y="228" width="112" height="44" rx="8" fill="#4d85dc"/><text x="370" y="256" fill="white">Review</text><text x="610" y="86" fill="#293042">Scope and timing</text><text x="610" y="171" fill="#293042">Implementation</text><text x="610" y="256" fill="#293042">Feedback</text></g>
-</svg>
