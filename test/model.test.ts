@@ -76,7 +76,7 @@ describe('normalizeDoc', () => {
         });
         expect(doc.version).toBe(1);
         expect(doc.layout).toBe('mindmap');
-        expect(doc.theme).toBe('classic');
+        expect(doc.theme).toBe('rainbow');
         expect(doc.root.text).toBe('1');
         expect(doc.root.collapsed).toBe(false);
         const child = doc.root.children[0];
@@ -92,6 +92,11 @@ describe('normalizeDoc', () => {
         expect(doc.layout).toBe('org');
         expect(doc.theme).toBe('dark');
         expect(doc.root.markers).toEqual(['priority-1', 'task-50']);
+    });
+
+    it('テーマが欠けた文書はレインボーで補い、クラシックを明示した旧文書は保持する', () => {
+        expect(normalizeDoc({ root: { text: 'R' } }).theme).toBe('rainbow');
+        expect(normalizeDoc({ theme: 'classic', root: { text: 'R' } }).theme).toBe('classic');
     });
 });
 
@@ -125,9 +130,11 @@ describe('serializeDoc', () => {
     });
 
     it('不正な注釈と危険なリンクを読み込み時に除く', () => {
-        const doc = normalizeDoc({ root: { id: 'r', text: 'R', link: 'javascript:alert(1)', label: 5 },
+        const doc = normalizeDoc({
+            root: { id: 'r', text: 'R', link: 'javascript:alert(1)', label: 5 },
             boundaries: [{ id: 'ok', topicIds: ['r'], text: '' }, { id: 3, topicIds: [], text: 'bad' }],
-            relationships: [{ id: 'bad', from: 'r', to: 3, text: '' }] });
+            relationships: [{ id: 'bad', from: 'r', to: 3, text: '' }]
+        });
         expect(doc.root).not.toHaveProperty('link');
         expect(doc.root).not.toHaveProperty('label');
         expect(doc.boundaries).toHaveLength(1);
@@ -174,13 +181,13 @@ describe('serializeDoc', () => {
 });
 
 describe('createDefaultDoc', () => {
-    it('中心トピックと主トピック 4 つを持つ既定文書を、移行前の新規作成と同じ形式で出力する', () => {
+    it('中心トピックと主トピック 4 つを持つレインボーの既定文書を出力する', () => {
         const texts = { central: '中心トピック', main: (n: number) => '主トピック ' + n };
         const text = serializeDoc(createDefaultDoc(texts, sequentialIds()));
         expect(text).toBe(JSON.stringify({
             version: 1,
             layout: 'mindmap',
-            theme: 'classic',
+            theme: 'rainbow',
             root: {
                 id: 'id1',
                 text: '中心トピック',

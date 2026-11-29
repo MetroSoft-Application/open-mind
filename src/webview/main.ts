@@ -25,6 +25,7 @@ import {
     collectTopicIdsWithDescendants,
     countDescendants,
     createDefaultDoc,
+    DEFAULT_THEME_ID,
     insertParentTopic,
     isThemeId,
     isSafeLink,
@@ -469,7 +470,8 @@ let lastText: string | null = null;
 let index = new Map<string, IndexEntry>();
 
 /**
- * relationshipRoutes の直前の結果。layout（render ごとに作り直す）と関連線の配列が同じで、配列の長さも同じ場合にだけ使う。
+ * relationshipRoutes の直前の結果。layout（render ごとに作り直す）と関連線の配列が同じで配列の長さも同じ場合か、
+ * 入力を表す文字列（signature）が同じ場合に使う。
  * 編集欄の位置を求めるときの下書きを含む配列は毎回別の配列になるため、使い回されない。
  */
 let relationshipRouteCache: {
@@ -479,6 +481,8 @@ let relationshipRouteCache: {
     items: MapRelationship[];
     /** 計算時の配列の長さ。配列への追加・削除を同じ配列のまま行った場合に使い回さないため。 */
     length: number;
+    /** 計算に使った入力を表す文字列（relationshipRouteSignature）。 */
+    signature: string;
     /** 計算結果。 */
     routes: Array<RelationshipRoute | null>;
 } | null = null;
@@ -572,7 +576,7 @@ function clamp(v: number, min: number, max: number): number {
  * @returns テーマの配色。
  */
 function theme(): Theme {
-    return (doc && THEMES[doc.theme]) || THEMES.classic;
+    return (doc && THEMES[doc.theme]) || THEMES[DEFAULT_THEME_ID];
 }
 
 /**
@@ -745,6 +749,19 @@ function topicLabelFontSize(info: NodeLayout): number {
  */
 function topicLabelTopExtent(info: NodeLayout): number {
     return info.node.label ? TOPIC_LABEL_GAP + topicLabelFontSize(info) + 4 : 0;
+}
+
+/**
+ * 左右展開で、部分木の領域の上にトピックのラベルのために確保する高さを返す。
+ * トピックは部分木の中で上下中央に置かれるため、子の並びがトピックより高い場合はトピックの上に空き（(subH - h) / 2）がある。
+ * ラベルはその空きに入る分だけ部分木の内側に収まるため、はみ出す分だけを確保する（子のないトピックはラベルの高さ全部）。
+ * 以前は常にラベルの高さ全部を確保していたため、ラベル付きのトピックの部分木の上に不要な間隔ができていた。
+ * subtreeHeight で subH を求めた後に呼ぶ。
+ * @param info - 対象トピックの配置情報。
+ * @returns 高さ（px、0 以上）。
+ */
+function layoutLead(info: NodeLayout): number {
+    return Math.max(0, topicLabelTopExtent(info) - (info.subH - info.h) / 2);
 }
 
 /** ラベルの幅を描画と同じフォントで測る。
@@ -1020,7 +1037,7 @@ function computeLayout(): Map<string, NodeLayout> {
             placeVertical(fi, pos.x - (fi.subW - fi.w) / 2, pos.y - fi.h / 2 - topicLabelTopExtent(fi));
         } else {
             subtreeHeight(fi);
-            placeHorizontal(fi, pos.x, pos.y - fi.subH / 2 - topicLabelTopExtent(fi), 1);
+            placeHorizontal(fi, pos.x, pos.y - fi.subH / 2 - layoutLead(fi), 1);
         }
         /**
          * フリートピックの部分木に形状と色を設定する。
@@ -1050,20 +1067,22 @@ function subtreeHeight(info: NodeLayout): number {
         return info.subH;
     }
     info.kids.forEach(subtreeHeight);
-    const items = info.kids.map((k) => ({ lead: topicLabelTopExtent(k), size: k.subH, overhang: overhangOf(k, 'vertical') }));
+    const items = info.kids.map((k) => ({ lead: layoutLead(k), size: k.subH, overhang: overhangOf(k, 'vertical') }));
     // 囲み枠のある境目だけ、はみ出しの分を確保できるよう間隔を広げる（boundary-spacing.ts）
     const { total, gaps } = stackSiblings(items, V_GAP);
     kidGaps.set(info.node.id, gaps);
     info.kidsH = total;
     info.subH = Math.max(info.h, total);
     const offset = (info.subH - total) / 2;
-    const lead = topicLabelTopExtent(info);
+    const lead = layoutLead(info);
     const self = (info.subH - info.h) / 2;
-    // 子の並びは部分木の領域の中で上下中央に置かれ、その前にはこのトピックのラベルの高さがある。
-    // トピック自身（ラベルを含む）は領域の前端から self、後端から self の位置にある
+    // 子の並びは部分木の領域の中で上下中央に置かれ、その前には layoutLead の高さがある。
+    // トピックは領域の前端から lead + self の位置にあり、そのラベルの上端はさらにラベルの高さだけ上（0 以上）、
+    // トピックの下端は領域の後端から self の位置にある
+    const labelInset = lead + self - topicLabelTopExtent(info);
     const first = info.kids[0];
     const last = info.kids[info.kids.length - 1];
-    const inset = nestedInset(self, self, lead + offset, offset, insetOf(first, 'vertical').before, insetOf(last, 'vertical').after);
+    const inset = nestedInset(labelInset, self, lead + offset, offset, insetOf(first, 'vertical').before, insetOf(last, 'vertical').after);
     recordSubtree(info, 'vertical', inset, subtreeOverhang(NO_OVERHANG, items[0].overhang.before,
         items[items.length - 1].overhang.after, lead + offset, offset));
     return info.subH;
@@ -1078,7 +1097,7 @@ function subtreeHeight(info: NodeLayout): number {
 function placeHorizontal(info: NodeLayout, anchorX: number, top: number, side: number): void {
     info.side = side;
     info.x = side > 0 ? anchorX : anchorX - info.w;
-    const labelTop = topicLabelTopExtent(info);
+    const labelTop = layoutLead(info);
     info.y = top + labelTop + (info.subH - info.h) / 2;
     if (!info.kids.length) {
         return;
@@ -1089,7 +1108,7 @@ function placeHorizontal(info: NodeLayout, anchorX: number, top: number, side: n
     const gaps = kidGaps.get(info.node.id) || [];
     info.kids.forEach((k, index) => {
         placeHorizontal(k, childAnchor, y, side);
-        y += topicLabelTopExtent(k) + k.subH + (gaps[index] ?? V_GAP);
+        y += layoutLead(k) + k.subH + (gaps[index] ?? V_GAP);
     });
 }
 
@@ -1108,7 +1127,7 @@ function placeMindmap(root: NodeLayout): void {
      * @param info - 配置するトピック。
      * @returns ラベル領域を含む占有高さ。
      */
-    const extentOf = (info: NodeLayout): number => topicLabelTopExtent(info) + info.subH;
+    const extentOf = (info: NodeLayout): number => layoutLead(info) + info.subH;
     const total = kids.reduce((s, k) => s + extentOf(k), 0);
     // 上から順に右側へ詰め、高さの半分を超えたら残りを左側へ
     const right: NodeLayout[] = [];
@@ -1133,7 +1152,7 @@ function placeMindmap(root: NodeLayout): void {
         }
         // 主トピックの間も、囲み枠のある境目だけ間隔を広げる
         const { total: h, gaps } = stackSiblings(list.map((k) => ({
-            lead: topicLabelTopExtent(k), size: k.subH, overhang: overhangOf(k, 'vertical')
+            lead: layoutLead(k), size: k.subH, overhang: overhangOf(k, 'vertical')
         })), V_GAP);
         let y = -h / 2;
         const anchor = side > 0 ? root.x + root.w + ROOT_H_GAP : root.x - ROOT_H_GAP;
@@ -1356,9 +1375,32 @@ function relationshipRoutes(items: MapRelationship[]): Array<RelationshipRoute |
     if (cache && cache.layout === layout && cache.items === items && cache.length === items.length) {
         return cache.routes;
     }
+    // 選択の変更などでレイアウトを作り直しても、トピックの位置と関連線・注釈の内容が同じなら経路も同じになるため、
+    // 入力を表す文字列が前回と一致すれば前回の結果を使う（大きな文書で、操作のたびに経路を計算し直さないため）
+    const signature = relationshipRouteSignature(items);
+    if (cache && cache.signature === signature) {
+        relationshipRouteCache = { ...cache, layout, items, length: items.length };
+        return cache.routes;
+    }
     const routes = computeRelationshipRoutes(items);
-    relationshipRouteCache = { layout, items, length: items.length, routes };
+    relationshipRouteCache = { layout, items, length: items.length, signature, routes };
     return routes;
+}
+
+/**
+ * 関連線の経路の計算結果を左右するすべての入力（レイアウトの種類、表示中のトピックの位置・大きさ・ラベル、関連線、囲み枠、要約）を
+ * 1 つの文字列にする。同じ文字列なら computeRelationshipRoutes の結果は同じになる。
+ * ラベルの文字幅は文字列とフォントの大きさで決まるため、文字列とトピックの深さ（フォントの大きさを決める）を含める。
+ * @param items - 関連線。
+ * @returns 入力を表す文字列。
+ */
+function relationshipRouteSignature(items: MapRelationship[]): string {
+    const parts: string[] = [doc?.layout || ''];
+    for (const info of layout.values()) {
+        parts.push(`${info.node.id}|${info.x}|${info.y}|${info.w}|${info.h}|${info.depth}|${info.node.label || ''}|${info.side}|${info.kids.length}`);
+    }
+    parts.push(JSON.stringify(items), JSON.stringify(doc?.boundaries || []), JSON.stringify(doc?.summaries || []));
+    return parts.join('\n');
 }
 
 /**
@@ -1541,9 +1583,11 @@ function drawAnnotations(parentEl: Element, interactive = false): void {
         const topics = item.topicIds.map(topicAccessibleName).join(', ');
         const group = createAnnotationTarget(parentEl, 'boundary', item.id,
             `${M.toolbar.boundary}: ${item.text || topics}`, interactive);
-        svg('rect', { class: 'boundary', x: b.x - 12, y: b.y - 12, width: b.w + 24, height: b.h + 24,
+        svg('rect', {
+            class: 'boundary', x: b.x - 12, y: b.y - 12, width: b.w + 24, height: b.h + 24,
             rx: 14, fill: 'none', stroke: color, 'stroke-width': 2, 'stroke-dasharray': '7 4',
-            'pointer-events': interactive ? 'stroke' : 'none' }, group);
+            'pointer-events': interactive ? 'stroke' : 'none'
+        }, group);
         if (item.text) drawAnnotationText(group, item.text, b.x, b.y - 22, color, 'start', interactive);
     }
     for (const item of doc.summaries || []) {
@@ -1553,8 +1597,10 @@ function drawAnnotations(parentEl: Element, interactive = false): void {
         const topics = item.topicIds.map(topicAccessibleName).join(', ');
         const group = createAnnotationTarget(parentEl, 'summary', item.id,
             `${M.toolbar.summary}: ${item.text} (${topics})`, interactive);
-        svg('path', { d: bracket.path,
-            fill: 'none', stroke: color, 'stroke-width': 2, 'pointer-events': interactive ? 'stroke' : 'none' }, group);
+        svg('path', {
+            d: bracket.path,
+            fill: 'none', stroke: color, 'stroke-width': 2, 'pointer-events': interactive ? 'stroke' : 'none'
+        }, group);
         drawAnnotationText(group, item.text, bracket.labelX, b.y + b.h / 2, color, 'start', interactive);
     }
     const relationships = doc.relationships || [];
@@ -1567,12 +1613,16 @@ function drawAnnotations(parentEl: Element, interactive = false): void {
         const endpoints = `${topicAccessibleName(item.from)} - ${topicAccessibleName(item.to)}`;
         const group = createAnnotationTarget(parentEl, 'relationship', item.id,
             `${M.toolbar.relationship}: ${endpoints}${item.text ? ` (${item.text})` : ''}`, interactive);
-        svg('path', { d: route.path,
-            fill: 'none', stroke: relationshipColor, 'stroke-width': 2, 'stroke-dasharray': '4 3', 'pointer-events': 'none' }, group);
+        svg('path', {
+            d: route.path,
+            fill: 'none', stroke: relationshipColor, 'stroke-width': 2, 'stroke-dasharray': '4 3', 'pointer-events': 'none'
+        }, group);
         if (interactive) {
-            svg('path', { d: route.path, fill: 'none', stroke: 'transparent', 'stroke-width': 6,
+            svg('path', {
+                d: route.path, fill: 'none', stroke: 'transparent', 'stroke-width': 6,
                 'vector-effect': 'non-scaling-stroke',
-                'pointer-events': 'stroke' }, group);
+                'pointer-events': 'stroke'
+            }, group);
         }
         if (item.text) drawAnnotationText(group, item.text, route.labelX, route.labelY, relationshipColor, route.labelAnchor, interactive);
     }
@@ -1588,8 +1638,10 @@ function createAnnotationTarget(parentEl: Element, kind: 'boundary' | 'summary' 
     label: string, interactive: boolean): SVGGElement {
     const attrs: Record<string, string | number> = { class: interactive ? 'annotation-control' : 'annotation-export' };
     if (interactive) {
-        Object.assign(attrs, { 'data-annotation-kind': kind, 'data-annotation-id': id, role: 'button', tabindex: 0,
-            'aria-label': label });
+        Object.assign(attrs, {
+            'data-annotation-kind': kind, 'data-annotation-id': id, role: 'button', tabindex: 0,
+            'aria-label': label
+        });
     }
     return svg('g', attrs, parentEl);
 }
@@ -1606,9 +1658,11 @@ function createAnnotationTarget(parentEl: Element, kind: 'boundary' | 'summary' 
  */
 function drawAnnotationText(parentEl: Element, value: string, x: number, y: number, color: string,
     anchor: 'start' | 'middle' | 'end' = 'start', interactive = false): void {
-    const text = svg('text', { x, y, fill: color, 'font-size': 12, 'font-family': FONT_FAMILY,
+    const text = svg('text', {
+        x, y, fill: color, 'font-size': 12, 'font-family': FONT_FAMILY,
         'text-anchor': anchor, 'dominant-baseline': 'central', 'pointer-events': interactive ? 'auto' : 'none',
-        'data-annotation-text': interactive ? 'true' : null }, parentEl);
+        'data-annotation-text': interactive ? 'true' : null
+    }, parentEl);
     text.textContent = value;
 }
 
@@ -1747,15 +1801,19 @@ function drawNode(parentEl: Element, info: NodeLayout, exportMode: boolean): SVG
         if (!exportMode) {
             // SVG の倍率を打ち消し、隣のトピックや別リンクと干渉しない円形操作領域を置く。
             const hitRadius = linkHitTargetRadius(info);
-            svg('circle', { class: 'annotation-control link-edit-target',
+            svg('circle', {
+                class: 'annotation-control link-edit-target',
                 'data-annotation-kind': 'link', 'data-annotation-id': node.id,
                 role: 'button', tabindex: 0, 'aria-label': `${M.toolbar.link}: ${node.text}`,
                 cx: linkMarkX, cy: linkMarkY - 4, r: hitRadius, 'stroke-width': 2 / view.scale,
-                fill: 'transparent', stroke: 'transparent', 'pointer-events': 'all' }, g);
+                fill: 'transparent', stroke: 'transparent', 'pointer-events': 'all'
+            }, g);
         }
-        const linkMark = svg('text', { class: exportMode ? null : 'link-marker',
+        const linkMark = svg('text', {
+            class: exportMode ? null : 'link-marker',
             'pointer-events': 'none', x: linkMarkX, y: linkMarkY,
-            fill: c.text, 'font-size': 10, 'font-family': FONT_FAMILY }, g);
+            fill: c.text, 'font-size': 10, 'font-family': FONT_FAMILY
+        }, g);
         linkMark.textContent = 'L';
     }
     if (node.note) {
@@ -2158,6 +2216,11 @@ function zoomCenter(factor: number): void {
     zoomAt(factor, c.w / 2, c.h / 2);
 }
 
+/** 画面中央を保ち、実際の倍率を 5 ポイント変える。全体表示後の端数を保ち、拡大と縮小の往復で元に戻る。 */
+function stepZoom(direction: 1 | -1): void {
+    zoomCenter(clamp(view.scale + direction * 0.05, MIN_SCALE, MAX_SCALE) / view.scale);
+}
+
 /**
  * 画面座標をマインドマップの座標へ変換する。
  * @param clientX - 画面の X 座標。
@@ -2312,10 +2375,10 @@ function setSingleSelection(id: string): void {
 /**
  * 注釈入力欄を既存の表示位置に重ね、クリック位置へカーソルを置く。
  * @param title - 入力欄のアクセシブル名。
- * @param initial - 編集開始時の文言。新規作成時は空文字。
+ * @param initial - 編集開始時の文言。
  * @param anchor - マップ上の入力位置と既存 SVG テキスト。
  * @param save - Enter またはフォーカス移動時の保存処理。拒否する場合は false を返す。
- * @param remove - 既存項目を削除する処理。新規作成時は省略する。
+ * @param remove - 既存項目を削除する処理。削除できない場合は省略する。
  * @param clickX - ポインター操作ならクリックした画面 X 座標。
  */
 function editAnnotation(title: string, initial: string, anchor: AnnotationEditorAnchor,
@@ -2509,57 +2572,61 @@ annotationRemoveEl.addEventListener('click', (event) => {
 });
 
 /**
- * 囲み枠・要約を選択集合へ付ける。既存項目は表示要素からも直接渡せる。
+ * 囲み枠・要約を選択集合へ付ける。新規項目は種類名を仮の文言として即時保存し、既存項目は編集欄を開く。
  * @param kind - 保存先の囲み枠または要約の配列。
  * @param existing - クリックされた既存項目。省略時は現在の選択集合を対象にする。
  */
 function editGroupAnnotation(kind: 'boundaries' | 'summaries', existing?: MapAnnotation,
     target?: Element, clickX?: number): void {
     if (!doc) return;
+    if (annotationEditing && !commitAnnotationEdit()) return;
+    if (editing) commitEdit();
     const ids = existing ? existing.topicIds : selectedIds();
     if (!ids.length) return;
     const list = doc[kind] || [];
     const same = existing || list.find((item) => item.topicIds.length === ids.length && item.topicIds.every((id) => ids.includes(id)));
     const anchor = groupAnnotationAnchor(kind, ids);
     if (!anchor) return;
+    if (!same) {
+        const targetList = doc[kind] || (doc[kind] = []);
+        targetList.push({ id: genId(), topicIds: ids, text: kind === 'boundaries' ? M.toolbar.boundary : M.toolbar.summary });
+        commit();
+        return;
+    }
     anchor.textTarget = annotationTextTarget(target, kind);
-    editAnnotation(kind === 'boundaries' ? M.toolbar.boundary : M.toolbar.summary, same?.text || '', anchor, (text) => {
-        if (same) {
-            same.text = text;
-            commit();
-        } else if (text) {
-            const targetList = doc![kind] || (doc![kind] = []);
-            targetList.push({ id: genId(), topicIds: ids, text });
-            commit();
-        }
+    editAnnotation(kind === 'boundaries' ? M.toolbar.boundary : M.toolbar.summary, same.text, anchor, (text) => {
+        same.text = text;
+        commit();
         return true;
-    }, same ? () => { doc![kind] = list.filter((item) => item !== same); commit(); } : undefined, clickX);
+    }, () => { doc![kind] = list.filter((item) => item !== same); commit(); }, clickX);
 }
 
 /**
- * 2トピック間の関連線を作成または編集する。既存項目は表示要素からも直接渡せる。
+ * 2トピック間の関連線を作成または編集する。新規項目は種類名を仮の文言として即時保存し、既存項目は編集欄を開く。
  * @param ids - 接続する2つのトピック ID。省略時は選択中の2トピックを使う。
  * @param existing - クリックされた既存の関連線。
  */
 function editRelationship(ids = selectedIds(), existing?: MapRelationship, target?: Element, clickX?: number): void {
     if (!doc) return;
+    if (annotationEditing && !commitAnnotationEdit()) return;
+    if (editing) commitEdit();
     if (ids.length !== 2) return;
     const list = doc.relationships || [];
     const same = existing || list.find((item) => item.from === ids[0] && item.to === ids[1] || item.from === ids[1] && item.to === ids[0]);
     const anchor = relationshipAnnotationAnchor(ids, same);
     if (!anchor) return;
+    if (!same) {
+        const targetList = doc.relationships || (doc.relationships = []);
+        targetList.push({ id: genId(), from: ids[0], to: ids[1], text: M.toolbar.relationship });
+        commit();
+        return;
+    }
     anchor.textTarget = annotationTextTarget(target, 'relationship');
-    editAnnotation(M.toolbar.relationship, same?.text || '', anchor, (text) => {
-        if (same) {
-            same.text = text;
-            commit();
-        } else if (text) {
-            const targetList = doc!.relationships || (doc!.relationships = []);
-            targetList.push({ id: genId(), from: ids[0], to: ids[1], text });
-            commit();
-        }
+    editAnnotation(M.toolbar.relationship, same.text, anchor, (text) => {
+        same.text = text;
+        commit();
         return true;
-    }, same ? () => { doc!.relationships = list.filter((item) => item !== same); commit(); } : undefined, clickX);
+    }, () => { doc!.relationships = list.filter((item) => item !== same); commit(); }, clickX);
 }
 
 /**
@@ -2616,8 +2683,10 @@ function topicDetailAnchor(kind: 'label' | 'link', entry: IndexEntry): Annotatio
     const info = layout.get(entry.node.id);
     if (!info) return null;
     if (kind === 'label') {
-        return { point: { x: info.x + info.w / 2, y: info.y - TOPIC_LABEL_GAP - topicLabelFontSize(info) / 2 },
-            align: 'middle', textTarget: null };
+        return {
+            point: { x: info.x + info.w / 2, y: info.y - TOPIC_LABEL_GAP - topicLabelFontSize(info) / 2 },
+            align: 'middle', textTarget: null
+        };
     }
     return { point: { x: info.x + info.w + 8, y: info.y + info.h / 2 }, align: 'start', textTarget: null };
 }
@@ -2669,9 +2738,11 @@ function updateRelationshipPreview(clientX: number, clientY: number, targetId: s
     const source = layout.get(relationshipSourceId);
     if (!source) return;
     if (!relationshipPreviewLine || relationshipPreviewLine.parentNode !== overlayLayer) {
-        relationshipPreviewLine = svg('path', { class: 'relationship-preview', fill: 'none',
+        relationshipPreviewLine = svg('path', {
+            class: 'relationship-preview', fill: 'none',
             stroke: theme().selection, 'stroke-linecap': 'round', 'stroke-width': 2 / view.scale,
-            'stroke-dasharray': `${6 / view.scale} ${4 / view.scale}`, 'pointer-events': 'none' }, overlayLayer);
+            'stroke-dasharray': `${6 / view.scale} ${4 / view.scale}`, 'pointer-events': 'none'
+        }, overlayLayer);
     }
     const centerX = source.x + source.w / 2;
     const centerY = source.y + source.h / 2;
@@ -2713,7 +2784,7 @@ function clearRelationshipPreview(): void {
     clearRelationshipHover();
 }
 
-/** 関連線コマンドは単一選択で接続先待ちになり、2件選択なら編集欄を開く。 */
+/** 関連線コマンドは単一選択で接続先待ちになり、2件選択なら関連線を作成または既存の編集欄を開く。 */
 function startOrEditRelationship(): void {
     if (relationshipSourceId) {
         setRelationshipSource(null);
@@ -2728,7 +2799,7 @@ function startOrEditRelationship(): void {
     }
 }
 
-/** 関連線モード中に接続先をクリックしたとき、編集欄を開いてモードを終了する。 */
+/** 関連線モード中に接続先をクリックしたとき、関連線を作成または既存の編集欄を開いてモードを終了する。 */
 function finishRelationshipAt(targetId: string): void {
     const sourceId = relationshipSourceId;
     setRelationshipSource(null);
@@ -3873,9 +3944,11 @@ function endPointer(e: PointerEvent | null, cancelled: boolean): void {
 function drawMarquee(p: MarqueePointer): void {
     const x = Math.min(p.start.x, p.end.x), y = Math.min(p.start.y, p.end.y);
     if (!marqueeRect) {
-        marqueeRect = svg('rect', { class: 'selection-marquee', fill: theme().selection,
+        marqueeRect = svg('rect', {
+            class: 'selection-marquee', fill: theme().selection,
             'fill-opacity': 0.12, stroke: theme().selection, 'stroke-width': 1,
-            'pointer-events': 'none' }, overlayLayer);
+            'pointer-events': 'none'
+        }, overlayLayer);
     }
     marqueeRect.setAttribute('x', String(x));
     marqueeRect.setAttribute('y', String(y));
@@ -3896,7 +3969,8 @@ canvasEl.addEventListener('wheel',
         e.preventDefault();
         if (e.ctrlKey || e.metaKey) {
             const c = canvasSize();
-            zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - c.left, e.clientY - c.top);
+            const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? c.h : 1);
+            zoomAt(Math.exp(-delta * 0.0008), e.clientX - c.left, e.clientY - c.top);
         } else {
             const k = e.deltaMode === 1 ? 16 : 1;
             view.tx -= (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) * k;
@@ -3962,11 +4036,11 @@ function handleCanvasKey(e: KeyboardEvent): boolean {
 
     // 選択に依存しない操作
     if (mod && !e.altKey && (key === '+' || key === '=' || e.code === 'NumpadAdd')) {
-        zoomCenter(1.2);
+        stepZoom(1);
         return true;
     }
     if (mod && !e.altKey && (key === '-' || e.code === 'NumpadSubtract')) {
-        zoomCenter(1 / 1.2);
+        stepZoom(-1);
         return true;
     }
     if (mod && !e.altKey && (key === '0' || e.code === 'Numpad0')) {
@@ -4357,8 +4431,8 @@ searchInput.addEventListener('keydown', (e) => {
 });
 onClick('btn-undo', () => vscode.postMessage({ type: 'undo' }));
 onClick('btn-redo', () => vscode.postMessage({ type: 'redo' }));
-onClick('btn-zoom-in', () => zoomCenter(1.2));
-onClick('btn-zoom-out', () => zoomCenter(1 / 1.2));
+onClick('btn-zoom-in', () => stepZoom(1));
+onClick('btn-zoom-out', () => stepZoom(-1));
 onClick('btn-fit', () => fitView(false));
 /** 書き出し形式のメニュー。 */
 const exportMenu = $('popover-export');
@@ -5060,17 +5134,21 @@ function buildDrawioExport(): { model: string; svgText: string } {
         const w = Math.ceil(measureCtx.measureText(text).width) + 8;
         const h = DRAWIO_ANNOTATION_FONT_SIZE + 8;
         const p = at(anchor === 'middle' ? x - w / 2 : x - 4, cy - h / 2);
-        return { id, text, x: p.x, y: p.y, w, h,
+        return {
+            id, text, x: p.x, y: p.y, w, h,
             style: `text;html=0;whiteSpace=nowrap;align=${anchor === 'middle' ? 'center' : 'left'};verticalAlign=middle;`
-                + `fillColor=none;strokeColor=none;fontColor=${accent};fontSize=${DRAWIO_ANNOTATION_FONT_SIZE};` };
+                + `fillColor=none;strokeColor=none;fontColor=${accent};fontSize=${DRAWIO_ANNOTATION_FONT_SIZE};`
+        };
     };
 
     for (const item of doc!.boundaries || []) {
         const r = boundaryBoundsFor(item.topicIds);
         if (!r) continue;
         const p = at(r.x - 12, r.y - 12);
-        underlay.push({ id: 'boundary:' + item.id, text: '', x: p.x, y: p.y, w: r.w + 24, h: r.h + 24,
-            style: `rounded=1;absoluteArcSize=1;arcSize=28;fillColor=none;strokeColor=${accent};strokeWidth=2;dashed=1;dashPattern=7 4;` });
+        underlay.push({
+            id: 'boundary:' + item.id, text: '', x: p.x, y: p.y, w: r.w + 24, h: r.h + 24,
+            style: `rounded=1;absoluteArcSize=1;arcSize=28;fillColor=none;strokeColor=${accent};strokeWidth=2;dashed=1;dashPattern=7 4;`
+        });
         if (item.text) vertices.push(annotationText('boundary-text:' + item.id, item.text, r.x, r.y - 22, 'start'));
     }
 
@@ -5081,18 +5159,22 @@ function buildDrawioExport(): { model: string; svgText: string } {
         const font = `fontColor=${c.text};fontSize=${info.ls.fontSize};fontStyle=${info.ls.fontWeight >= 600 ? 1 : 0};`;
         const style = info.shape === 'box'
             ? `rounded=1;absoluteArcSize=1;arcSize=${info.ls.radius * 2};whiteSpace=wrap;html=0;align=center;verticalAlign=middle;`
-              + `fillColor=${c.fill};strokeColor=${c.stroke};strokeWidth=${c.stroke === 'none' ? 0 : 1.5};${font}`
+            + `fillColor=${c.fill};strokeColor=${c.stroke};strokeWidth=${c.stroke === 'none' ? 0 : 1.5};${font}`
             : `shape=partialRectangle;top=0;left=0;right=0;bottom=1;whiteSpace=wrap;html=0;align=center;verticalAlign=middle;`
-              + `fillColor=none;strokeColor=${c.branch};strokeWidth=1.5;${font}`;
-        vertices.push({ id, text: info.node.text, x: p.x, y: p.y, w: info.w, h: info.h, style,
-            tooltip: info.node.note || undefined, link: info.node.link || undefined });
+            + `fillColor=none;strokeColor=${c.branch};strokeWidth=1.5;${font}`;
+        vertices.push({
+            id, text: info.node.text, x: p.x, y: p.y, w: info.w, h: info.h, style,
+            tooltip: info.node.note || undefined, link: info.node.link || undefined
+        });
         if (info.node.label) {
             const fs = topicLabelFontSize(info);
             const w = Math.ceil(topicLabelWidth(info)) + 8;
             const lp = at(info.x + info.w / 2 - w / 2, info.y - TOPIC_LABEL_GAP - fs / 2 - (fs + 4) / 2);
-            vertices.push({ id: 'label:' + info.node.id, text: info.node.label, x: lp.x, y: lp.y, w, h: fs + 4,
+            vertices.push({
+                id: 'label:' + info.node.id, text: info.node.label, x: lp.x, y: lp.y, w, h: fs + 4,
                 style: `text;html=0;whiteSpace=nowrap;align=center;verticalAlign=middle;fillColor=none;strokeColor=none;`
-                    + `fontColor=${c.branch};fontSize=${fs};fontStyle=1;` });
+                    + `fontColor=${c.branch};fontSize=${fs};fontStyle=1;`
+            });
         }
         for (const k of info.kids) {
             // 接続位置は画面の線と同じ点（parentAnchor・childAnchor）をトピックの幅・高さに対する割合で指定する
@@ -5103,12 +5185,16 @@ function buildDrawioExport(): { model: string; svgText: string } {
             const line = `endArrow=none;html=0;strokeColor=${k.colors.branch};strokeWidth=${info.depth === 0 ? 2.5 : 1.5};${pin}`;
             if (doc!.layout === 'org') {
                 const midY = pa.y + ORG_V_GAP / 2;
-                edges.push({ id: 'edge:' + k.node.id, source: id, target: 'topic:' + k.node.id,
-                    style: 'edgeStyle=orthogonalEdgeStyle;rounded=0;' + line, points: [at(pa.x, midY), at(ca.x, midY)] });
+                edges.push({
+                    id: 'edge:' + k.node.id, source: id, target: 'topic:' + k.node.id,
+                    style: 'edgeStyle=orthogonalEdgeStyle;rounded=0;' + line, points: [at(pa.x, midY), at(ca.x, midY)]
+                });
             } else {
                 const mx = pa.x + (ca.x - pa.x) / 2;
-                edges.push({ id: 'edge:' + k.node.id, source: id, target: 'topic:' + k.node.id,
-                    style: 'curved=1;' + line, points: [at(mx, pa.y), at(mx, ca.y)] });
+                edges.push({
+                    id: 'edge:' + k.node.id, source: id, target: 'topic:' + k.node.id,
+                    style: 'curved=1;' + line, points: [at(mx, pa.y), at(mx, ca.y)]
+                });
             }
         }
     }
@@ -5119,8 +5205,10 @@ function buildDrawioExport(): { model: string; svgText: string } {
         const bracket = summaryBracketGeometry(r);
         // 括弧は上・右・下の 3 辺だけを描く図形にする（画面の括弧と同じ形）
         const p = at(bracket.lineX - 8, bracket.topY);
-        vertices.push({ id: 'summary:' + item.id, text: '', x: p.x, y: p.y, w: 8, h: bracket.bottomY - bracket.topY,
-            style: `shape=partialRectangle;left=0;top=1;right=1;bottom=1;fillColor=none;strokeColor=${accent};strokeWidth=2;` });
+        vertices.push({
+            id: 'summary:' + item.id, text: '', x: p.x, y: p.y, w: 8, h: bracket.bottomY - bracket.topY,
+            style: `shape=partialRectangle;left=0;top=1;right=1;bottom=1;fillColor=none;strokeColor=${accent};strokeWidth=2;`
+        });
         if (item.text) vertices.push(annotationText('summary-text:' + item.id, item.text, bracket.labelX, r.y + r.h / 2, 'start'));
     }
 
@@ -5139,10 +5227,12 @@ function buildDrawioExport(): { model: string; svgText: string } {
         const last = pts[pts.length - 1];
         const pin = `exitX=${(first.x - from.x) / from.w};exitY=${(first.y - from.y) / from.h};exitDx=0;exitDy=0;`
             + `entryX=${(last.x - to.x) / to.w};entryY=${(last.y - to.y) / to.h};entryDx=0;entryDy=0;`;
-        edges.push({ id: 'relationship:' + item.id, text: item.text || '', source: 'topic:' + item.from, target: 'topic:' + item.to,
+        edges.push({
+            id: 'relationship:' + item.id, text: item.text || '', source: 'topic:' + item.from, target: 'topic:' + item.to,
             style: `edgeStyle=none;rounded=0;endArrow=none;html=0;dashed=1;dashPattern=4 3;strokeColor=${t.relationship};strokeWidth=2;`
                 + `fontColor=${t.relationship};fontSize=${DRAWIO_ANNOTATION_FONT_SIZE};labelBackgroundColor=${t.background};${pin}`,
-            points: pts.slice(1, -1).map((q) => at(q.x, q.y)) });
+            points: pts.slice(1, -1).map((q) => at(q.x, q.y))
+        });
     }
 
     const model = buildDrawioModel(doc!.root.text.split('\n')[0] || 'Mind map', { underlay, edges, vertices },
@@ -5162,8 +5252,10 @@ function exportImage(imageFormat: 'png' | 'svg' | 'drawio'): void {
     }
     if (imageFormat === 'drawio') {
         const drawio = buildDrawioExport();
-        vscode.postMessage({ type: 'export', format: 'drawio', data: '<?xml version="1.0" encoding="UTF-8"?>\n'
-            + embedDrawioModel(drawio.svgText, drawio.model) });
+        vscode.postMessage({
+            type: 'export', format: 'drawio', data: '<?xml version="1.0" encoding="UTF-8"?>\n'
+                + embedDrawioModel(drawio.svgText, drawio.model)
+        });
         return;
     }
     const out = buildExportSvg();

@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+    nearestFreeCenter,
     relationshipRouteGeometries,
     summaryBracketGeometry,
     type RelationshipTopic
@@ -40,6 +41,26 @@ describe('summaryBracketGeometry', () => {
             topY: 16,
             bottomY: 74
         });
+    });
+});
+
+describe('nearestFreeCenter', () => {
+    /** 望ましい位置が空いていればそのまま返すことを検証する。 */
+    it('空いていれば望ましい位置', () => {
+        expect(nearestFreeCenter([[0, 10]], 0, 100, 50)).toBe(50);
+    });
+
+    /** 望ましい位置が区間の内側なら、区間の端のうち近い方を返し、等距離なら左を選ぶことを検証する。 */
+    it('最も近い区間の端を返す', () => {
+        expect(nearestFreeCenter([[40, 70]], 0, 100, 50)).toBe(40);
+        expect(nearestFreeCenter([[30, 70]], 0, 100, 50)).toBe(30);
+        expect(nearestFreeCenter([[45, 70]], 0, 100, 50)).toBe(45);
+    });
+
+    /** 重なる区間はまとめて扱い、範囲の外の端は使わないことを検証する。 */
+    it('重なる区間をまとめ、範囲の外は選ばない', () => {
+        expect(nearestFreeCenter([[-10, 60], [55, 90]], 0, 100, 50)).toBe(90);
+        expect(nearestFreeCenter([[-10, 60], [55, 120]], 0, 100, 50)).toBeNull();
     });
 });
 

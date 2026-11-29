@@ -21,8 +21,6 @@ const RELATIONSHIP_TOPIC_CLEARANCE = 14;
 const RELATIONSHIP_LANE_SPACING = 32;
 /** レーンとラベルの中心の距離（px）。 */
 const RELATIONSHIP_LABEL_GAP = 18;
-/** 空いている位置を探すときに、ラベルをレーンに沿ってずらす刻み（px）。 */
-const RELATIONSHIP_LABEL_SLIDE_STEP = 8;
 /** ラベル文字の高さとして確保する幅（px）。12px の文字に上下の余白を足した値。 */
 const RELATIONSHIP_LABEL_HEIGHT = 16;
 /** 親子の接続線の平行な部分とレーンの最小の距離（px）。線が接続線に重なって見えないようにする。 */
@@ -228,6 +226,21 @@ interface PreparedEdge {
     bottom: number;
 }
 
+/**
+ * 1 つの方向について、全線で共通の障害物と接続点を計算用の座標へ変換したもの。
+ * relationshipRouteGeometries で方向ごとに 1 回だけ作り、関連線の本数だけ変換し直さないようにする。
+ */
+interface PreparedSide {
+    /** 方向の座標変換。 */
+    transform: SideTransform;
+    /** 変換済みの障害物（トピックと、トピック以外の矩形。後者の ID は空）。左端の X 座標の昇順に並べる。 */
+    obstacles: ReadonlyArray<{ id: string; rect: GeometryRect }>;
+    /** 障害物の幅の最大値。左端の X 座標から、範囲に重なり得る障害物を二分探索で絞り込むために使う。 */
+    maxWidth: number;
+    /** 変換済みの接続点を、Y 座標を四捨五入した値ごとに X 座標の一覧にまとめたもの。出入口の重なりの確認を速くするために使う。 */
+    anchorsByY: ReadonlyMap<number, number[]>;
+}
+
 /** 1 つの方向の候補の計算結果（文書座標）。 */
 interface RelationshipCandidate {
     /** 比較に使う長さ。脚が他のトピックを横切る場合と、左右の縁から出す場合は加算する。 */
@@ -249,34 +262,29 @@ interface RelationshipCandidate {
  * レーンは両端の縁から RELATIONSHIP_ROUTE_GAP 離れた位置から始め、レーンが他のトピック・親子の接続線の平行な部分・
  * すでに置いた線のレーンやラベルに近すぎる間は、ぶつかった物の向こう側へ移して判定し直す
  * （移す向きは常に端点から離れる向きのため必ず終わる）。ラベルはレーンの外側（端点と反対側）に置き、
- * 外側が空いていなければ内側（端点とレーンの間）に置く。それぞれレーンの中央から近い順に、レーンに沿ってずらした位置も試す。
+ * 外側が空いていなければ内側（端点とレーンの間）に置く。それぞれレーンに沿って、中央に最も近い空いている位置に置く。
  * どこにも置けない場合だけ、中央の外側でぶつかった物の向こうへレーンを移す。
  * 線を出す位置が親子の接続線の付く点や、すでに置いた線の出入口と重なる場合は、相手側へずらして重ならないようにする。
  * 縁からレーンまでの脚が他のトピックを横切る場合は、横切る数に応じて長さを大きく加算する。
  * @param request - 関連線の入力。
- * @param topics - 表示中のすべてのトピック。
+ * @param prepared - 候補の方向の座標変換と、変換済みの障害物・接続点。
  * @param placed - すでに置いた関連線。
  * @param connectors - 親子の接続線。
  * @param edges - 外接矩形を求めた親子の接続線の折れ線（connectors.edges を relationshipRouteGeometries で 1 回だけ前処理したもの）。
- * @param transform - 候補の方向の座標変換。
  * @returns 文書座標の候補。
  */
-function relationshipCandidate(request: RelationshipRouteRequest, topics: readonly RelationshipTopic[],
-    placed: readonly PlacedRelationship[], connectors: RelationshipConnectors, edges: readonly PreparedEdge[],
-    transform: SideTransform): RelationshipCandidate {
+function relationshipCandidate(request: RelationshipRouteRequest, prepared: PreparedSide,
+    placed: readonly PlacedRelationship[], connectors: RelationshipConnectors, edges: readonly PreparedEdge[]): RelationshipCandidate {
+    const transform = prepared.transform;
     const from = transformRect(request.from.rect, transform.forward);
     const to = transformRect(request.to.rect, transform.forward);
-    // トピック以外の障害物は、どの端点の ID とも一致しない空の ID で扱い、脚の判定から除外されないようにする
-    const obstacles = [
-        ...topics.map((topic) => ({ id: topic.id, rect: transformRect(topic.rect, transform.forward) })),
-        ...(connectors.obstacles || []).map((rect) => ({ id: '', rect: transformRect(rect, transform.forward) }))
-    ];
+    const obstacles = prepared.obstacles;
     const vertical = transform.side === 'top' || transform.side === 'bottom';
     const startY = from.y + from.h;
     const endY = to.y + to.h;
     let startX = from.x + from.w / 2;
     let endX = to.x + to.w / 2;
-    const anchors = [...connectors.anchors, ...placed.flatMap((item) => item.ports)].map(transform.forward);
+    const placedPorts = placed.flatMap((item) => item.ports).map(transform.forward);
     /**
      * 線を出す位置が接続線の付く点やすでに置いた線の出入口と重なる場合に、縁の範囲内で相手側へずらした X 座標を返す。
      * ずらした先も使われていれば同じ幅ずつさらにずらし、縁の端まで空きがなければ反対側も試す。どこも空いていなければ中央のまま。
@@ -288,7 +296,10 @@ function relationshipCandidate(request: RelationshipRouteRequest, topics: readon
      */
     const avoidAnchor = (x: number, y: number, rect: GeometryRect, toward: number): number => {
         const shift = Math.min(RELATIONSHIP_ENDPOINT_ESCAPE, rect.w / 4);
-        const used = (px: number): boolean => anchors.some((a) => Math.abs(a.y - y) < 1 && Math.abs(a.x - px) < shift / 2);
+        // Y の差が 1 未満の接続点は、四捨五入した Y が前後 1 以内に入るため、その 3 つの一覧だけを調べる
+        const near = [-1, 0, 1].flatMap((d) => prepared.anchorsByY.get(Math.round(y) + d) || []);
+        const used = (px: number): boolean => near.some((ax) => Math.abs(ax - px) < shift / 2)
+            || placedPorts.some((a) => Math.abs(a.y - y) < 1 && Math.abs(a.x - px) < shift / 2);
         if (!used(x)) return x;
         const first = toward >= x ? 1 : -1;
         for (const direction of [first, -first]) {
@@ -379,27 +390,55 @@ function relationshipCandidate(request: RelationshipRouteRequest, topics: readon
     const reachLeft = Math.min(low, middle - labelAlong / 2) - RELATIONSHIP_TOPIC_CLEARANCE;
     const reachRight = Math.max(high, middle + labelAlong / 2) + RELATIONSHIP_TOPIC_CLEARANCE;
     const reachTop = Math.min(startY, endY) - labelAcross - RELATIONSHIP_TOPIC_CLEARANCE;
-    const nearObstacles = obstacles.filter(({ rect }) => rect.x < reachRight && rect.x + rect.w > reachLeft
-        && rect.y + rect.h > reachTop);
+    // 障害物は左端の X 座標の昇順に並んでいるため、左端が reachLeft - maxWidth より右で reachRight より左のものだけを調べる
+    const nearObstacles: Array<{ id: string; rect: GeometryRect }> = [];
+    for (let i = lowerBoundByX(obstacles, reachLeft - prepared.maxWidth); i < obstacles.length; i++) {
+        const { rect } = obstacles[i];
+        if (rect.x >= reachRight) break;
+        if (rect.x + rect.w > reachLeft && rect.y + rect.h > reachTop) nearObstacles.push(obstacles[i]);
+    }
     // レーンの線（高さ 0 の帯）がトピックにぶつかる高さの区間を、候補ごとに 1 回だけまとめて求める。
     // レーンを 1 段移すたびに全トピックを調べ直すと、トピック数の 2 乗に比例して遅くなるため
+    // レーンは端点から離れる向きにだけ移るため、レーンの開始位置より手前で終わる障害物は区間に含めない
+    const laneStart = Math.max(startY, endY) + RELATIONSHIP_ROUTE_GAP;
     const lineBlocks = mergeIntervals(nearObstacles
-        .filter(({ rect }) => rect.x - RELATIONSHIP_TOPIC_CLEARANCE < high && low < rect.x + rect.w + RELATIONSHIP_TOPIC_CLEARANCE)
+        .filter(({ rect }) => rect.x - RELATIONSHIP_TOPIC_CLEARANCE < high && low < rect.x + rect.w + RELATIONSHIP_TOPIC_CLEARANCE
+            && rect.y + rect.h + RELATIONSHIP_TOPIC_CLEARANCE > laneStart)
         .map(({ rect }) => [rect.y - RELATIONSHIP_TOPIC_CLEARANCE, rect.y + rect.h + RELATIONSHIP_TOPIC_CLEARANCE] as [number, number]));
     let laneY = Math.max(startY, endY) + RELATIONSHIP_ROUTE_GAP;
     let labelInside = false;
     let labelCenter = middle;
-    // ラベルの中心を置ける位置の候補。レーンの中央から近い順に、ラベルがレーンの範囲からはみ出さない位置を 8px 刻みで試し、最後に両端に寄せた位置を試す。
-    // レーンがラベルより短い場合は中央だけを試す
-    const labelCenters = [middle];
-    const reach = (high - low - labelAlong) / 2;
-    for (let offset = RELATIONSHIP_LABEL_SLIDE_STEP; offset <= reach; offset += RELATIONSHIP_LABEL_SLIDE_STEP) {
-        labelCenters.push(middle - offset, middle + offset);
-    }
-    if (reach > 0) {
-        // 刻みでは届かない、レーンの両端に寄せた位置も試す（端点の近くだけが空いている場合に取りこぼさないため）
-        labelCenters.push(middle - reach, middle + reach);
-    }
+    // ラベルの中心を置ける範囲。ラベルがレーンの範囲からはみ出さない位置に限る（レーンがラベルより短い場合は中央だけ）
+    const reach = Math.max(0, (high - low - labelAlong) / 2);
+    /**
+     * ラベルの帯（高さは bandTop から labelAcross）について、conflict と同じ条件でぶつかる物ごとに、ラベルの中心を置けない
+     * X の開区間を集める。帯の高さが決まれば、ぶつかるかどうかは X の範囲が重なるかだけで決まるため、中心の候補を 1 つずつ
+     * 試さずに、置ける位置を区間の計算で直接求められる。
+     * @param bandTop - 帯の上端（計算用の座標）。
+     * @returns 中心を置けない開区間の一覧。
+     */
+    const blockedCenters = (bandTop: number): Array<[number, number]> => {
+        const bandBottom = bandTop + labelAcross;
+        const half = labelAlong / 2;
+        const blocked: Array<[number, number]> = [];
+        for (const { rect } of nearObstacles) {
+            if (rect.y - RELATIONSHIP_TOPIC_CLEARANCE < bandBottom && rect.y + rect.h + RELATIONSHIP_TOPIC_CLEARANCE > bandTop) {
+                blocked.push([rect.x - RELATIONSHIP_TOPIC_CLEARANCE - half, rect.x + rect.w + RELATIONSHIP_TOPIC_CLEARANCE + half]);
+            }
+        }
+        for (const [a, b] of placedLanes) {
+            if (a.y > bandTop - 4 && a.y < bandBottom + 4) blocked.push([Math.min(a.x, b.x) - half, Math.max(a.x, b.x) + half]);
+        }
+        for (const label of placedLabels) {
+            if (label.y < bandBottom + 4 && bandTop - 4 < label.y + label.h) blocked.push([label.x - half, label.x + label.w + half]);
+        }
+        for (const [a, b] of connectorLines) {
+            if (a.y > bandTop - RELATIONSHIP_CONNECTOR_CLEARANCE && a.y < bandBottom + RELATIONSHIP_CONNECTOR_CLEARANCE) {
+                blocked.push([Math.min(a.x, b.x) - half, Math.max(a.x, b.x) + half]);
+            }
+        }
+        return blocked;
+    };
     for (let step = 0; step < RELATIONSHIP_MAX_LANE_STEPS; step++) {
         const lineNext = conflict({ x: low, y: laneY, w: high - low, h: 0 }, laneY);
         if (lineNext !== null) {
@@ -407,30 +446,21 @@ function relationshipCandidate(request: RelationshipRouteRequest, topics: readon
             continue;
         }
         if (!hasLabel) break;
-        // 外側を優先し、中央から近い順に空いている位置を探す。内側に置く場合も、端点のトピックからは
-        // RELATIONSHIP_TOPIC_CLEARANCE 離れていなければならない（conflict が判定する）
-        let outsideNext: number | null = null;
+        // 外側を優先し、中央に最も近い空いている位置を探す。内側に置く場合も、端点のトピックからは
+        // RELATIONSHIP_TOPIC_CLEARANCE 離れていなければならない
         let found = false;
         for (const inside of [false, true]) {
-            const bandTop = inside ? laneY - labelAcross : laneY;
-            // ラベルの帯の高さに（余白を含めて）重なる障害物だけを、この段で 1 回だけ絞り込む
-            const rowObstacles = nearObstacles.filter(({ rect }) => rect.y - RELATIONSHIP_TOPIC_CLEARANCE < bandTop + labelAcross
-                && rect.y + rect.h + RELATIONSHIP_TOPIC_CLEARANCE > bandTop);
-            for (const center of labelCenters) {
-                const band = { x: center - labelAlong / 2, y: bandTop, w: labelAlong, h: labelAcross };
-                const next = conflict(band, laneY, rowObstacles);
-                if (next === null) {
-                    labelInside = inside;
-                    labelCenter = center;
-                    found = true;
-                    break;
-                }
-                if (!inside && center === middle) outsideNext = next;
+            const center = nearestFreeCenter(blockedCenters(inside ? laneY - labelAcross : laneY), middle - reach, middle + reach, middle);
+            if (center !== null) {
+                labelInside = inside;
+                labelCenter = center;
+                found = true;
+                break;
             }
-            if (found) break;
         }
         if (found) break;
-        laneY = outsideNext!;
+        // どこにも置けない場合は、中央の外側でぶつかった物の向こうへレーンを移す
+        laneY = conflict({ x: middle - labelAlong / 2, y: laneY, w: labelAlong, h: labelAcross }, laneY) ?? laneY + 1;
     }
     /**
      * 縁からレーンまでの脚が横切るトピックの数を返す。脚を出すトピック自身は数えない。
@@ -463,6 +493,65 @@ function relationshipCandidate(request: RelationshipRouteRequest, topics: readon
         label = { x: p.x, y: p.y, anchor: labelInside ? inward : outward };
     }
     return { cost, points, side: transform.side, lane, label, labelRect: hasLabel ? labelRect(label, request.labelWidth) : null };
+}
+
+/**
+ * 1 つの方向の経路の長さの下限を返す。レーンは端点の縁から RELATIONSHIP_ROUTE_GAP 以上離れ、脚とレーンの長さは
+ * 縁の中央どうしの距離から出入口のずらし（各 RELATIONSHIP_ENDPOINT_ESCAPE 以内）を引いた長さ以上になるため、実際の長さはこれ以上になる。
+ * @param request - 関連線の入力。
+ * @param transform - 方向の座標変換。
+ * @returns 下限（左右の縁から出す方向は RELATIONSHIP_SIDE_PENALTY を含む）。
+ */
+function relationshipLowerBound(request: RelationshipRouteRequest, transform: SideTransform): number {
+    const from = transformRect(request.from.rect, transform.forward);
+    const to = transformRect(request.to.rect, transform.forward);
+    const startY = from.y + from.h;
+    const endY = to.y + to.h;
+    const laneY = Math.max(startY, endY) + RELATIONSHIP_ROUTE_GAP;
+    const span = Math.max(0, Math.abs((from.x + from.w / 2) - (to.x + to.w / 2)) - RELATIONSHIP_ENDPOINT_ESCAPE * 2);
+    const vertical = transform.side === 'top' || transform.side === 'bottom';
+    return (laneY - startY) + (laneY - endY) + span + (vertical ? 0 : RELATIONSHIP_SIDE_PENALTY);
+}
+
+/**
+ * 置けない開区間を避けて、範囲 [min, max] の中で preferred に最も近い位置を返す。等距離なら小さい方（左）を選ぶ。
+ * 開区間の端ちょうどの位置は置ける（ラベルとぶつかる物が接するだけの位置）。
+ * @param blocked - 置けない開区間。
+ * @param min - 範囲の最小値。
+ * @param max - 範囲の最大値。
+ * @param preferred - 望ましい位置（範囲の中にあること）。
+ * @returns 位置。範囲の中に置ける位置がなければ null。
+ */
+export function nearestFreeCenter(blocked: Array<[number, number]>, min: number, max: number, preferred: number): number | null {
+    const merged = mergeIntervals(blocked.filter(([start, end]) => end > min && start < max));
+    /**
+     * 位置が置ける（どの開区間の内側にもなく、範囲の中にある）かを返す。
+     * @param value - 位置。
+     * @returns 置ければ true。
+     */
+    const free = (value: number): boolean => value >= min && value <= max && intervalContaining(merged, value) === null;
+    if (free(preferred)) return preferred;
+    // 置ける位置の候補は、範囲の両端と、各区間の両端だけ（その間はどれかの区間の内側か、より遠い）
+    const candidates = [min, max, ...merged.flatMap(([start, end]) => [start, end])].filter(free);
+    if (!candidates.length) return null;
+    candidates.sort((a, b) => Math.abs(a - preferred) - Math.abs(b - preferred) || a - b);
+    return candidates[0];
+}
+
+/**
+ * 左端の X 座標の昇順に並んだ障害物から、左端が value 以上になる最初の位置を二分探索で返す。
+ * @param sorted - 左端の X 座標の昇順の障害物。
+ * @param value - X 座標。
+ * @returns 位置（すべて value 未満なら配列の長さ）。
+ */
+function lowerBoundByX(sorted: ReadonlyArray<{ rect: GeometryRect }>, value: number): number {
+    let lo = 0;
+    let hi = sorted.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (sorted[mid].rect.x < value) lo = mid + 1; else hi = mid;
+    }
+    return lo;
 }
 
 /**
@@ -600,12 +689,40 @@ export function relationshipRouteGeometries(requests: ReadonlyArray<Relationship
         top: Math.min(...edge.map((q) => q.y)),
         bottom: Math.max(...edge.map((q) => q.y))
     }));
+    // トピック以外の障害物は、どの端点の ID とも一致しない空の ID で扱い、脚の判定から除外されないようにする
+    const sides: PreparedSide[] = SIDE_TRANSFORMS.map((transform) => {
+        const obstacles = [
+            ...topics.map((topic) => ({ id: topic.id, rect: transformRect(topic.rect, transform.forward) })),
+            ...(connectors.obstacles || []).map((rect) => ({ id: '', rect: transformRect(rect, transform.forward) }))
+        ].sort((a, b) => a.rect.x - b.rect.x);
+        const anchorsByY = new Map<number, number[]>();
+        for (const anchor of connectors.anchors) {
+            const q = transform.forward(anchor);
+            const key = Math.round(q.y);
+            const list = anchorsByY.get(key);
+            if (list) list.push(q.x); else anchorsByY.set(key, [q.x]);
+        }
+        return {
+            transform,
+            obstacles,
+            maxWidth: obstacles.reduce((max, { rect }) => Math.max(max, rect.w), 0),
+            anchorsByY
+        };
+    });
     for (const { request, index } of order) {
+        // 各方向の長さの下限（レーンを端点の縁から RELATIONSHIP_ROUTE_GAP の位置に置けた場合の長さ）の小さい順に計算し、
+        // 下限がすでに見つかった経路の長さを超える方向は計算を省く。同じ長さの場合は SIDE_TRANSFORMS の順を優先するため、
+        // 比較は (長さ, 方向の順) で行い、選ばれる経路は全方向を計算した場合と同じになる
+        const bounds = sides.map((side, order) => ({ side, order, bound: relationshipLowerBound(request, side.transform) }))
+            .sort((a, b) => a.bound - b.bound || a.order - b.order);
         let best: RelationshipCandidate | null = null;
-        for (const transform of SIDE_TRANSFORMS) {
-            const candidate = relationshipCandidate(request, topics, placed, connectors, edges, transform);
-            if (!best || candidate.cost < best.cost) {
+        let bestOrder = 0;
+        for (const { side, order, bound } of bounds) {
+            if (best && (bound > best.cost || (bound === best.cost && order > bestOrder))) continue;
+            const candidate = relationshipCandidate(request, side, placed, connectors, edges);
+            if (!best || candidate.cost < best.cost || (candidate.cost === best.cost && order < bestOrder)) {
                 best = candidate;
+                bestOrder = order;
             }
         }
         chosen[index] = best;

@@ -13,11 +13,14 @@ export const LAYOUTS = ['mindmap', 'logic', 'org'] as const;
 /** レイアウトの識別子。 */
 export type LayoutId = (typeof LAYOUTS)[number];
 
-/** 文書が取り得るテーマ。先頭が既定値。Webview 側の配色定義と同じキー集合を保つ。 */
+/** 文書が取り得るテーマ。Webview 側の配色定義と同じキー集合を保つ。 */
 export const THEME_IDS = ['classic', 'rainbow', 'business', 'dark'] as const;
 
 /** テーマの識別子。 */
 export type ThemeId = (typeof THEME_IDS)[number];
+
+/** 新規文書とテーマ欠落・不正値の補完に使う既定テーマ。既存文書の有効なテーマは変更しない。 */
+export const DEFAULT_THEME_ID: ThemeId = 'rainbow';
 
 /** トピックの個別スタイル。値は `#rrggbb` 形式のみ有効で、それ以外は描画時に無視される。 */
 export interface TopicStyle {
@@ -75,7 +78,7 @@ export interface MindmapDoc {
     version: number;
     /** レイアウト。不正値は `mindmap` に正規化する。 */
     layout: LayoutId;
-    /** テーマ。不正値は `classic` に正規化する。 */
+    /** テーマ。欠落・不正値は `rainbow` に正規化する。 */
     theme: ThemeId;
     /** 中心トピック。 */
     root: Topic;
@@ -219,7 +222,7 @@ export function createDefaultDoc(texts: DefaultTopicTexts, idFactory: () => stri
     for (let i = 1; i <= 4; i++) {
         root.children.push(newNode(texts.main(i), idFactory));
     }
-    return { version: 1, layout: 'mindmap', theme: 'classic', root };
+    return { version: 1, layout: 'mindmap', theme: DEFAULT_THEME_ID, root };
 }
 
 /**
@@ -329,7 +332,7 @@ export function normalizeDoc(raw: unknown): MindmapDoc {
         raw.layout = 'mindmap';
     }
     if (!isThemeId(raw.theme)) {
-        raw.theme = 'classic';
+        raw.theme = DEFAULT_THEME_ID;
     }
     if (typeof raw.version !== 'number') {
         raw.version = 1;

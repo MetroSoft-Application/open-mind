@@ -139,7 +139,7 @@ function vertexXml(v: DrawioVertex): string {
  */
 function edgeXml(e: DrawioEdge): string {
     const attrs = [`id="${escapeXmlAttribute(e.id)}"`, `value="${escapeXmlAttribute(e.text || '')}"`,
-        `style="${escapeXmlAttribute(e.style)}"`, 'edge="1"', 'parent="1"'];
+    `style="${escapeXmlAttribute(e.style)}"`, 'edge="1"', 'parent="1"'];
     if (e.source) {
         attrs.push(`source="${escapeXmlAttribute(e.source)}"`);
     }
