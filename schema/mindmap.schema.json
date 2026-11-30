@@ -58,7 +58,8 @@
           "properties": {
             "data": { "type": "string", "pattern": "^data:image/png;base64,iVBORw0KGgo", "maxLength": 8388608 },
             "width": { "type": "integer", "minimum": 1, "maximum": 1024 },
-            "height": { "type": "integer", "minimum": 1, "maximum": 1024 }
+            "height": { "type": "integer", "minimum": 1, "maximum": 1024 },
+            "displaySize": { "type": "integer", "minimum": 1, "maximum": 1024, "description": "Optional displayed longest side in map pixels." }
           }
         },
         "markers": {
