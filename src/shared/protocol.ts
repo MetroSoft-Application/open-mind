@@ -25,6 +25,8 @@ export type WebviewToHostMessage =
     | { type: 'redo' }
     /** 画像のエクスポート。png の data は Base64、svg と drawio（draw.io の図データを埋め込んだ .drawio.svg）の data は XML テキスト。 */
     | { type: 'export'; format: 'png' | 'svg' | 'drawio'; data: string }
+    /** 正本を Markdown と PNG 画像へ書き出す依頼。 */
+    | { type: 'exportMarkdown' }
     /** 文書をテキストエディタで開き直す依頼。 */
     | { type: 'openAsText' }
     /** 検証済みの外部リンクを VS Code で開く依頼。Host でも URL を検証する。 */
