@@ -685,7 +685,7 @@ select {
 
 #image-preview-content {
     display: block;
-    width: auto;
+    width: min(calc(100vw - 42px), calc((100vh - 80px) * var(--image-preview-ratio, 1)));
     height: auto;
     max-width: calc(100vw - 42px);
     max-height: calc(100vh - 80px);
