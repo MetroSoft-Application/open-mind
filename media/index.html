@@ -182,6 +182,14 @@
             SVG</button>
     </div>
 
+    <dialog id="image-preview" data-i18n-label="props.previewImage">
+        <div class="image-preview-panel">
+            <button id="image-preview-close" type="button" data-i18n-label="props.close"
+                data-i18n-title="props.close" autofocus>×</button>
+            <img id="image-preview-content" alt="" draggable="false">
+        </div>
+    </dialog>
+
     <div id="error-overlay" hidden>
         <div class="error-box">
             <p data-i18n="errors.cannotLoad"></p>
