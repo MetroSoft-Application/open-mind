@@ -87,6 +87,7 @@
         },
         "props": {
             "removeImage": "画像を削除",
+            "resizeImage": "画像のサイズ変更（ドラッグまたは矢印キー）",
             "title": "プロパティ",
             "close": "閉じる",
             "empty": "トピックを選択すると、ここでプロパティを編集できます。",
@@ -238,6 +239,7 @@
         },
         "props": {
             "removeImage": "Remove image",
+            "resizeImage": "Resize image (drag or arrow keys)",
             "title": "Properties",
             "close": "Close",
             "empty": "Select a topic to edit its properties here.",
@@ -389,6 +391,7 @@
         },
         "props": {
             "removeImage": "删除图片",
+            "resizeImage": "调整图片大小（拖动或方向键）",
             "title": "属性",
             "close": "关闭",
             "empty": "选择一个主题即可在此编辑其属性。",
@@ -540,6 +543,7 @@
         },
         "props": {
             "removeImage": "이미지 제거",
+            "resizeImage": "이미지 크기 조절(드래그 또는 방향키)",
             "title": "속성",
             "close": "닫기",
             "empty": "토픽을 선택하면 여기에서 속성을 편집할 수 있습니다.",
@@ -691,6 +695,7 @@
         },
         "props": {
             "removeImage": "Supprimer l’image",
+            "resizeImage": "Redimensionner l’image (glisser ou flèches)",
             "title": "Propriétés",
             "close": "Fermer",
             "empty": "Sélectionnez un sujet pour modifier ses propriétés ici.",
@@ -842,6 +847,7 @@
         },
         "props": {
             "removeImage": "Bild entfernen",
+            "resizeImage": "Bildgröße ändern (ziehen oder Pfeiltasten)",
             "title": "Eigenschaften",
             "close": "Schließen",
             "empty": "Wählen Sie ein Thema aus, um seine Eigenschaften hier zu bearbeiten.",
@@ -993,6 +999,7 @@
         },
         "props": {
             "removeImage": "Eliminar imagen",
+            "resizeImage": "Cambiar tamaño de imagen (arrastrar o flechas)",
             "title": "Propiedades",
             "close": "Cerrar",
             "empty": "Seleccione un tema para editar sus propiedades aquí.",
