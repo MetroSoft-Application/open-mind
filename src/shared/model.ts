@@ -51,6 +51,8 @@ export interface Topic {
     label?: string;
     /** http(s) または mailto のリンク。無効な値は読み込み時に除去する。 */
     link?: string;
+    /** トピック内に埋め込む画像。 */
+    image?: TopicImage;
     /** 個別スタイル。空の場合は保存しない。 */
     style?: TopicStyle;
     /** 折りたたみ状態。true の場合のみ保存する。中心トピックは常に false。 */
@@ -63,6 +65,19 @@ export interface Topic {
     /** 定義外のキーを保持するための拡張領域。 */
     [key: string]: unknown;
 }
+
+/** トピック画像。外部ファイルを参照せず PNG を文書に埋め込む。 */
+export interface TopicImage {
+    /** Base64 の PNG data URL。 */
+    data: string;
+    /** 保存画像の幅（px）。 */
+    width: number;
+    /** 保存画像の高さ（px）。 */
+    height: number;
+}
+
+/** 保存する画像の最大辺（px）。 */
+export const MAX_TOPIC_IMAGE_SIZE = 1024;
 
 /** フリートピックの位置（px）。 */
 export interface TopicPosition {
@@ -120,7 +135,7 @@ export interface MapRelationship {
 }
 
 /** 保存時に既知として扱うトピックのキー。これ以外のキーは末尾にそのまま書き戻す。 */
-const NODE_KEYS = ['id', 'text', 'position', 'markers', 'note', 'label', 'link', 'style', 'collapsed', 'children'];
+const NODE_KEYS = ['id', 'text', 'position', 'markers', 'note', 'label', 'link', 'image', 'style', 'collapsed', 'children'];
 
 /** 位置の値が不正なフリートピックを並べるときの縦の間隔（px）。位置が重ならないようにする。 */
 const FALLBACK_FLOATING_STEP = 60;
@@ -167,6 +182,21 @@ export function isSafeLink(value: unknown): value is string {
     } catch {
         return false;
     }
+}
+
+/**
+ * 外部 URL や SVG を拒否し、埋め込み PNG と有効な寸法だけを受け付ける。
+ * @param value - 文書中の画像候補。
+ * @returns 有効な PNG data URL と整数寸法を持つ場合は true。
+ */
+export function isTopicImage(value: unknown): value is TopicImage {
+    if (!isPlainObject(value) || typeof value.data !== 'string' ||
+        !value.data.startsWith('data:image/png;base64,iVBORw0KGgo') || value.data.length > 8 * 1024 * 1024 ||
+        typeof value.width !== 'number' || typeof value.height !== 'number' ||
+        !Number.isInteger(value.width) || !Number.isInteger(value.height) ||
+        value.width < 1 || value.height < 1 || value.width > MAX_TOPIC_IMAGE_SIZE || value.height > MAX_TOPIC_IMAGE_SIZE) return false;
+    const base64 = value.data.slice('data:image/png;base64,'.length);
+    return base64.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(base64);
 }
 
 /**
@@ -304,6 +334,9 @@ export function normalizeDoc(raw: unknown): MindmapDoc {
         if (n.link !== undefined && !isSafeLink(n.link)) {
             delete n.link;
         }
+        if (n.image !== undefined && !isTopicImage(n.image)) {
+            delete n.image;
+        }
         if (n.style !== undefined && !isPlainObject(n.style)) {
             delete n.style;
         }
@@ -363,7 +396,7 @@ function isValidPosition(value: unknown): value is TopicPosition {
 
 /**
  * トピックを保存用のプレーンオブジェクトへ変換する。
- * 既知キーは id, text, position, markers, note, label, link, style, collapsed の順に並べ、未知キーを続け、children を最後に置く。markers は旧形式互換のため保持する。
+ * 既知キーは id, text, position, markers, note, label, link, image, style, collapsed の順に並べ、未知キーを続け、children を最後に置く。markers は旧形式互換のため保持する。
  * position はフリートピックだけが持つ。
  * 空の markers・note・style と false の collapsed は出力しない。
  * @param n - 変換するトピック。
@@ -385,6 +418,9 @@ export function serializeNode(n: Topic): Record<string, unknown> {
     }
     if (n.link) {
         o.link = n.link;
+    }
+    if (isTopicImage(n.image)) {
+        o.image = { data: n.image.data, width: n.image.width, height: n.image.height };
     }
     if (n.style && Object.keys(n.style).length) {
         o.style = Object.assign({}, n.style);
