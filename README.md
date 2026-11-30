@@ -36,6 +36,8 @@ Drag a topic onto another to make it a child; drop near an edge to place it befo
 
 Use `Ctrl` or `Shift`+click, or drag across the canvas, to select multiple topics. Paste an indented outline or bullet list to create a branch. Edit topic text in the properties panel or press `F2`.
 
+Copy an image (including a screenshot), select a topic and press `Ctrl+V` to embed it below the topic text. Images are saved in the `.openmind` file, resized to at most 1024 pixels on the longest side and displayed proportionally. Pasting another image replaces it; remove it from the properties panel.
+
 ## Add notes and connections
 
 Select topics and choose **Boundary** or **Summary**. A boundary also includes the selected topics' descendants. Annotations are created with starter text, so you can place them first and edit the text afterward.
