@@ -36,6 +36,33 @@ function sequentialIds(): () => string {
     return () => 'id' + ++i;
 }
 
+describe('topic images', () => {
+    const image = {
+        data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j1ZkAAAAASUVORK5CYII=',
+        width: 1, height: 1
+    };
+
+    it('埋め込み画像を保存・再読込・トピック複製で保持する', () => {
+        const doc = normalizeDoc({ root: { text: '画像', image } });
+        const restored = normalizeDoc(JSON.parse(serializeDoc(doc)));
+        expect(restored.root.image).toEqual(image);
+        expect(cloneWithNewIds(restored.root).image).toEqual(image);
+        expect(cloneWithNewIds(restored.root).id).not.toBe(restored.root.id);
+    });
+
+    it('外部 URL・SVG・不正なサイズを読み込み時に除去する', () => {
+        for (const bad of [
+            { ...image, data: 'https://example.com/image.png' },
+            { ...image, data: 'data:image/svg+xml;base64,AAAA' },
+            { ...image, width: 0 },
+            { ...image, height: 1025 },
+            { ...image, width: 1.5 }
+        ]) {
+            expect(normalizeDoc({ root: { text: '', image: bad } }).root.image).toBeUndefined();
+        }
+    });
+});
+
 describe('normalizeDoc', () => {
     it('オブジェクトでない入力と root のない入力を、表示言語に依存しない理由コード付きで拒否する', () => {
         /**
