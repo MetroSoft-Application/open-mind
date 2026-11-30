@@ -52,7 +52,11 @@ Edit **Notes** in the properties panel. Add a **Label** or **Link** from the too
 
 ## Export and edit the file
 
-Export from the toolbar as **PNG**, **SVG**, or **draw.io SVG** (`.drawio.svg`). The draw.io file keeps map elements editable in draw.io.
+Export from the toolbar as **PNG**, **SVG**, **draw.io SVG** (`.drawio.svg`), or **Markdown** (`.md`). The draw.io file keeps map elements editable in draw.io.
+
+Markdown uses a title for the central topic, second-level headings for main topics, and nested lists for deeper topics. Notes, labels, links, and images are included. Boundaries and summaries become blockquotes referencing their target topics, and relationships become links under their source topics. Only referenced topics receive HTML anchors; renderers that disable HTML may not support those links. Floating topics have their own section and folded branches are included. Visual styling, positions, and image display sizes are not exported.
+
+Embedded images are written as PNG files beside the Markdown document in a `<filename>.assets` folder, with relative links in the document. If that folder already exists, a numbered folder is used to avoid replacing existing images. Keep the Markdown file and its assets together.
 
 Mind maps are JSON files. To edit one as text, choose **Reopen Editor With... > Text Editor**. The [JSON schema](./schema/mindmap.schema.json) provides validation and completion.
 
