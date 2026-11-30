@@ -22,6 +22,7 @@ import {
     type TopicStyle,
     type TopicImage,
     MAX_TOPIC_IMAGE_SIZE,
+    isTopicImage,
     MindmapFormatError,
     cloneWithNewIds,
     collectTopicIdsWithDescendants,
@@ -1795,7 +1796,7 @@ function drawNode(parentEl: Element, info: NodeLayout, exportMode: boolean): SVG
     }
 
     let cx = info.x + ls.padX + Math.max(0, (info.w - ls.padX * 2 - info.contentW) / 2);
-    const midY = info.y + ls.padY + info.textRowH / 2;
+    const midY = info.imageH ? info.y + ls.padY + info.textRowH / 2 : info.y + info.h / 2;
     const text = svg('text', {
         fill: c.text,
         'font-size': ls.fontSize,
@@ -4290,6 +4291,7 @@ async function pasteTopicImage(file: File, target: Topic): Promise<void> {
         }
         // 読み込み中に対象が削除・再読み込みされた場合は別トピックへ貼り付けない。
         if (doc !== currentDoc || index.get(target.id)?.node !== target) return;
+        if (!isTopicImage(image)) throw new Error('Invalid image data');
         target.image = image;
         commit();
         if (selectedId === target.id) ensureVisible(target.id);
@@ -4300,7 +4302,7 @@ async function pasteTopicImage(file: File, target: Topic): Promise<void> {
 
 document.addEventListener('paste',
     /**
-     * 主選択の子として貼り付け、貼り付けた最初のトピックを選択する。
+     * 画像は主選択の中に埋め込み、テキストは主選択の子として貼り付ける。
      * 直前にコピーしたトピックと同じテキストなら構造（メモ・スタイル等）ごと複製し、それ以外はインデント付きテキストとして取り込む。
      * @param e - クリップボードイベント。
      */
@@ -4321,7 +4323,7 @@ document.addEventListener('paste',
         }
         const text = data.getData('text/plain');
         let nodes: Topic[];
-        if (clipboard && text && text === clipboard.text) {
+        if (clipboard && (text === clipboard.text || !text) && data.types.includes('text/plain')) {
             nodes = clipboard.nodes.map(cloneWithNewIds);
             // フリートピックをコピーした場合も、貼り付け先は木の中なので位置は持たせない
             nodes.forEach((n) => delete n.position);
