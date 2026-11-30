@@ -57,6 +57,17 @@ describe('buildDrawioModel', () => {
         expect(model).not.toContain('<b>');
     });
 
+    it('画像セルをトピックの子として相対位置で書き出す', () => {
+        const m = buildDrawioModel('x', {
+            underlay: [], edges: [], vertices: [
+                { id: 'topic:1', text: '画像', x: 10, y: 20, w: 100, h: 80, style: 'rounded=1;' },
+                { id: 'image:1', parent: 'topic:1', text: '', x: 5, y: 30, w: 90, h: 45, style: 'shape=image;' }
+            ]
+        }, { width: 200, height: 200 });
+        expect(m).toContain('<mxCell id="image:1" value="" style="shape=image;" vertex="1" parent="topic:1">'
+            + '<mxGeometry x="5" y="30" width="90" height="45" as="geometry"/></mxCell>');
+    });
+
     it('背景色が #rrggbb でなければ指定しない', () => {
         const m = buildDrawioModel('x', { underlay: [], edges: [], vertices: [] }, { width: 1, height: 1, background: 'red"><script>' });
         expect(m).not.toContain('background=');
