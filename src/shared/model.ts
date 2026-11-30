@@ -74,6 +74,8 @@ export interface TopicImage {
     width: number;
     /** 保存画像の高さ（px）。 */
     height: number;
+    /** 任意指定の表示上の長辺（px）。未指定なら既定の枠内に収める。 */
+    displaySize?: number;
 }
 
 /** 保存する画像の最大辺（px）。 */
@@ -195,8 +197,46 @@ export function isTopicImage(value: unknown): value is TopicImage {
         typeof value.width !== 'number' || typeof value.height !== 'number' ||
         !Number.isInteger(value.width) || !Number.isInteger(value.height) ||
         value.width < 1 || value.height < 1 || value.width > MAX_TOPIC_IMAGE_SIZE || value.height > MAX_TOPIC_IMAGE_SIZE) return false;
+    if (value.displaySize !== undefined && !isTopicImageDisplaySize(value.displaySize)) return false;
     const base64 = value.data.slice('data:image/png;base64,'.length);
     return base64.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(base64);
+}
+
+/**
+ * 画像の表示上の長辺として保存可能な値かを調べる。
+ * @param value - 表示サイズの候補。
+ * @returns 1〜1024 の整数なら true。
+ */
+function isTopicImageDisplaySize(value: unknown): value is number {
+    return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= MAX_TOPIC_IMAGE_SIZE;
+}
+
+/**
+ * 保存画像の縦横比を保った表示寸法を計算する。既定は 280×200px の枠内に収める。
+ * @param image - 保存画像。
+ * @param displaySize - ドラッグ中の表示長辺。省略時は保存済みの長辺を使用する。
+ * @returns 表示幅と高さ（マップ座標）。
+ */
+export function topicImageDisplayDimensions(image: TopicImage, displaySize = image.displaySize): { width: number; height: number } {
+    const scale = displaySize === undefined
+        ? Math.min(1, 280 / image.width, 200 / image.height)
+        : displaySize / Math.max(image.width, image.height);
+    return { width: image.width * scale, height: image.height * scale };
+}
+
+/**
+ * 右下ハンドルの移動量を画像の対角線に投影し、縦横比を維持した表示長辺を求める。
+ * @param width - ドラッグ開始時の表示幅。
+ * @param height - ドラッグ開始時の表示高さ。
+ * @param dx - 横方向の移動量（マップ座標）。
+ * @param dy - 縦方向の移動量（マップ座標）。
+ * @returns 表示長辺（整数 px）。通常の最小値は 24、最大値は 1024。
+ */
+export function resizedTopicImageSize(width: number, height: number, dx: number, dy: number): number {
+    const longest = Math.max(width, height);
+    const factor = 1 + (dx * width + dy * height) / (width * width + height * height);
+    return Math.max(Math.min(24, Math.max(1, Math.round(longest))),
+        Math.min(MAX_TOPIC_IMAGE_SIZE, Math.round(longest * factor)));
 }
 
 /**
@@ -334,6 +374,8 @@ export function normalizeDoc(raw: unknown): MindmapDoc {
         if (n.link !== undefined && !isSafeLink(n.link)) {
             delete n.link;
         }
+        // 表示寸法だけが不正な場合は画像本体を残して既定寸法に戻す。
+        if (isPlainObject(n.image) && !isTopicImageDisplaySize(n.image.displaySize)) delete n.image.displaySize;
         if (n.image !== undefined && !isTopicImage(n.image)) {
             delete n.image;
         }
@@ -420,7 +462,8 @@ export function serializeNode(n: Topic): Record<string, unknown> {
         o.link = n.link;
     }
     if (isTopicImage(n.image)) {
-        o.image = { data: n.image.data, width: n.image.width, height: n.image.height };
+        o.image = { data: n.image.data, width: n.image.width, height: n.image.height,
+            ...(n.image.displaySize !== undefined ? { displaySize: n.image.displaySize } : {}) };
     }
     if (n.style && Object.keys(n.style).length) {
         o.style = Object.assign({}, n.style);
