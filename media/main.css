@@ -391,6 +391,42 @@ select {
     stroke-linecap: round;
 }
 
+.topic-image-resize {
+    opacity: 0;
+    pointer-events: none;
+    cursor: nwse-resize;
+    outline: none;
+}
+
+.topic-image:hover .topic-image-resize,
+.topic-image.resizing .topic-image-resize,
+.topic-image-resize:focus-visible {
+    opacity: 1;
+    pointer-events: all;
+}
+
+.topic-image-resize-bg {
+    fill: var(--vscode-editorWidget-background, #333333);
+    stroke: var(--vscode-editorWidget-border, #808080);
+    stroke-width: 1;
+}
+
+.topic-image-resize-mark {
+    stroke: var(--vscode-editorWidget-foreground, #ffffff);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+}
+
+.topic-image-resize:hover .topic-image-resize-bg,
+.topic-image-resize:focus-visible .topic-image-resize-bg {
+    stroke: var(--vscode-focusBorder, #0078d4);
+}
+
+#canvas.resizing-image,
+#canvas.resizing-image .node {
+    cursor: nwse-resize;
+}
+
 .topic-image-remove:hover .topic-image-remove-bg,
 .topic-image-remove:focus-visible .topic-image-remove-bg {
     fill: var(--vscode-inputValidation-errorBackground, #be1100);
