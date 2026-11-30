@@ -29,7 +29,7 @@ function singleLine(text: string): string {
 
 /** リンク先の括弧・空白等だけをエンコードし、既存の URL エスケープは維持する。 */
 function destination(url: string): string {
-    return url.replace(/[\\<>()\s]/g, (ch) => '%' + ch.charCodeAt(0).toString(16).padStart(2, '0'))
+    return url.replace(/[\\<>()\s]/g, (ch) => ch === '(' ? '%28' : ch === ')' ? '%29' : encodeURIComponent(ch))
         .replace(/&/g, '&amp;');
 }
 
