@@ -20,6 +20,11 @@ import {
     type ThemeId,
     type Topic,
     type TopicStyle,
+    type TopicImage,
+    MAX_TOPIC_IMAGE_SIZE,
+    isTopicImage,
+    topicImageDisplayDimensions,
+    resizedTopicImageSize,
     MindmapFormatError,
     cloneWithNewIds,
     collectTopicIdsWithDescendants,
@@ -39,7 +44,7 @@ import {
     setCollapsedDeep,
     toOutline
 } from '../shared/model';
-import { THEMES, contrastText, type Theme } from '../shared/themes';
+import { THEMES, colorContrastRatio, contrastText, mixColor, type Theme } from '../shared/themes';
 import { boundaryOverhang, nestedInset, NO_OVERHANG, orgRowDrop, stackSiblings, subtreeOverhang, type Overhang } from './boundary-spacing';
 import { relationshipRouteGeometries, summaryBracketGeometry, type RelationshipRouteGeometry, type RelationshipTopic } from './annotation-geometry';
 import { format, getMessages, type Messages } from '../shared/messages';
@@ -133,6 +138,11 @@ interface NodeLayout {
     textH: number;
     /** テキストとメモアイコンを並べた幅（px）。 */
     contentW: number;
+    /** 画像の表示幅と高さ（画像なしは 0）。 */
+    imageW: number;
+    imageH: number;
+    /** テキストとメモアイコンの高さ（px）。 */
+    textRowH: number;
     /** トピックの幅（px）。 */
     w: number;
     /** トピックの高さ（px）。 */
@@ -263,6 +273,8 @@ interface NodePointer {
     mode: 'node';
     /** 押下したトピック ID。 */
     id: string;
+    /** 画像本体を押した場合、ドラッグしなければプレビューを開く。 */
+    previewImage?: boolean;
     /** 押下時の X 座標。 */
     startX: number;
     /** 押下時の Y 座標。 */
@@ -334,7 +346,18 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 /** トピックと書き出し画像に使うフォント。日本語環境で字形がそろうよう OS ごとの候補を並べる。 */
 const FONT_FAMILY = "'Segoe UI', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', 'Yu Gothic UI', Meiryo, sans-serif";
 /** トピックのテキストを折り返す幅（px）。 */
-const MAX_TEXT_WIDTH = 280;
+const MAX_TEXT_WIDTH = 360;
+/** 深さ 2 のトピックの塗り色に残す枝の色（主トピックの色）の割合。残りは背景色を混ぜる。 */
+const SUB_FILL_KEEP_FIRST = 0.8;
+/**
+ * 深さ 3 以降で 1 段深くなるごとに、残す割合から差し引く量。
+ * 掛け算で減らすと深い段ほど差が縮んで見分けにくくなるため、どの段でも同じ量だけ薄くする。
+ */
+const SUB_FILL_KEEP_STEP = 0.2;
+/** 塗り色に残す割合の下限。これより深い段は同じ薄さとし、背景色と同化しないようにする。 */
+const SUB_FILL_KEEP_MIN = 0.1;
+/** トピック内の画像と文字との間隔（px）。 */
+const IMAGE_GAP = 6;
 /** 文字サイズに対する行の高さの比率。 */
 const LINE_HEIGHT_RATIO = 1.35;
 /** トピックの最小幅（px）。 */
@@ -443,6 +466,10 @@ const noteText = $<HTMLTextAreaElement>('note-text');
 const noteTitle = $('note-title');
 /** スタイルのポップオーバー。 */
 const stylePopover = $('popover-style');
+/** 埋め込み画像を閲覧するためのモーダル。 */
+const imagePreview = $<HTMLDialogElement>('image-preview');
+const imagePreviewContent = $<HTMLImageElement>('image-preview-content');
+const imagePreviewClose = $<HTMLButtonElement>('image-preview-close');
 /** 読み込み失敗時のオーバーレイ。 */
 const errorOverlay = $('error-overlay');
 /** 読み込み失敗の理由。 */
@@ -519,6 +546,22 @@ if (savedState.view) {
     firstRender = false;
 }
 
+/** 画像リサイズのプレビュー。ポインターを離すまで文書は変更しない。 */
+let imageResize: {
+    node: Topic;
+    image: TopicImage;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    width: number;
+    height: number;
+    scale: number;
+    tx: number;
+    ty: number;
+    anchorX: number;
+    anchorY: number;
+    size?: number;
+} | null = null;
 /** ドラッグ・パンの状態。 */
 let pointer: PanPointer | NodePointer | MarqueePointer | null = null;
 /** 範囲選択時に更新する SVG 矩形。ノードの選択表示はドラッグ中に再描画しない。 */
@@ -937,7 +980,12 @@ function measureNode(node: Topic, parentInfo: NodeLayout | null, depth: number, 
     const textH = lines.length * lineH;
     const noteW = node.note ? NOTE_ICON_SIZE + 4 : 0;
     const contentW = textW + noteW;
-    const contentH = Math.max(textH, node.note ? NOTE_ICON_SIZE : 0);
+    const textRowH = Math.max(textH, node.note ? NOTE_ICON_SIZE : 0);
+    const previewSize = imageResize?.node === node && imageResize.image === node.image ? imageResize.size : undefined;
+    const dimensions = node.image ? topicImageDisplayDimensions(node.image, previewSize) : { width: 0, height: 0 };
+    const imageW = dimensions.width;
+    const imageH = dimensions.height;
+    const contentH = textRowH + (imageH ? IMAGE_GAP + imageH : 0);
     return {
         node,
         parentInfo,
@@ -951,7 +999,10 @@ function measureNode(node: Topic, parentInfo: NodeLayout | null, depth: number, 
         textW,
         textH,
         contentW,
-        w: Math.max(MIN_NODE_WIDTH, Math.ceil(contentW + ls.padX * 2)),
+        imageW,
+        imageH,
+        textRowH,
+        w: Math.max(MIN_NODE_WIDTH, Math.ceil(Math.max(contentW, imageW) + ls.padX * 2)),
         h: Math.ceil(contentH + ls.padY * 2),
         x: 0,
         y: 0,
@@ -1227,6 +1278,7 @@ function shapeOf(): NodeShape {
 
 /**
  * 描画色を決める。テーマの既定色に、トピックの個別スタイル（有効な色のみ）を上書きする。
+ * 深さ 2 以降の塗りは枝の色を深さに応じて背景色へ近づけた色とする。
  * @param info - 形状を設定済みの配置情報。
  * @param t - テーマ。
  * @returns 描画色。
@@ -1242,12 +1294,15 @@ function colorsOf(info: NodeLayout, t: Theme): NodeColors {
         text = t.rootText;
         stroke = 'none';
     } else if (info.depth === 1) {
-        fill = t.mainFill || branch;
-        text = t.mainFill ? t.mainText : contrastText(branch);
-        stroke = t.mainFill ? (t.branchColors ? branch : t.mainStroke) : 'none';
+        // 子以降の塗りは主トピックの色から段ごとに薄くするため、どのテーマでも主トピックは枝の色で濃く塗る
+        fill = branch;
+        text = contrastText(branch);
+        stroke = 'none';
     } else {
-        fill = info.shape === 'box' ? t.background : 'none';
-        text = t.subText;
+        // 枝の色を深さに応じた割合だけ残して背景色と混ぜ、深いほど薄い塗りになるようにする
+        const keep = Math.max(SUB_FILL_KEEP_FIRST - SUB_FILL_KEEP_STEP * (info.depth - 2), SUB_FILL_KEEP_MIN);
+        fill = info.shape === 'box' ? mixColor(branch, t.background, 1 - keep) : 'none';
+        text = fill === 'none' || colorContrastRatio(t.subText, fill) >= 4.5 ? t.subText : contrastText(fill);
         stroke = branch;
     }
     if (isValidColor(style.fill)) {
@@ -1777,7 +1832,7 @@ function drawNode(parentEl: Element, info: NodeLayout, exportMode: boolean): SVG
     }
 
     let cx = info.x + ls.padX + Math.max(0, (info.w - ls.padX * 2 - info.contentW) / 2);
-    const midY = info.y + info.h / 2;
+    const midY = info.imageH ? info.y + ls.padY + info.textRowH / 2 : info.y + info.h / 2;
     const text = svg('text', {
         fill: c.text,
         'font-size': ls.fontSize,
@@ -1789,6 +1844,32 @@ function drawNode(parentEl: Element, info: NodeLayout, exportMode: boolean): SVG
         const ts = svg('tspan', { x: cx, y: ly, 'dominant-baseline': 'central' }, text);
         ts.textContent = line;
         ly += info.lineH;
+    }
+    if (node.image && info.imageH) {
+        const imageX = info.x + (info.w - info.imageW) / 2;
+        const imageY = info.y + ls.padY + info.textRowH + IMAGE_GAP;
+        const imageGroup = svg('g', { class: exportMode ? null : 'topic-image' + (imageResize?.node === node ? ' resizing' : '') }, g);
+        const imageEl = svg('image', {
+            href: node.image.data, x: imageX, y: imageY,
+            width: info.imageW, height: info.imageH, 'pointer-events': exportMode ? 'none' : 'all',
+            class: exportMode ? null : 'topic-image-preview-target',
+            role: exportMode ? null : 'button', tabindex: exportMode ? null : 0,
+            'aria-label': exportMode ? null : M.props.previewImage
+        }, imageGroup);
+        if (!exportMode) {
+            imageEl.addEventListener('keydown', (event) => {
+                if (event.key !== 'Enter' && event.key !== ' ') return;
+                event.preventDefault();
+                event.stopPropagation();
+                if (imageResize || pointer) return;
+                if (annotationEditing && !commitAnnotationEdit()) return;
+                if (editing) commitEdit();
+                select(node.id);
+                openImagePreview(node.id);
+            });
+            drawImageRemoveButton(imageGroup, info, imageX, imageY);
+            drawImageResizeHandle(imageGroup, info, imageX, imageY);
+        }
     }
     if (node.label) {
         drawTopicLabel(g, info, !exportMode);
@@ -1845,6 +1926,194 @@ function drawNode(parentEl: Element, info: NodeLayout, exportMode: boolean): SVG
         }
     }
     return g;
+}
+
+/**
+ * 画像の保存データをモーダルで表示する。トピック寸法・ズーム倍率・文書は変更しない。
+ * @param id - 画像を持つトピック ID。
+ */
+function openImagePreview(id: string): void {
+    const node = index.get(id)?.node;
+    if (!node?.image || imagePreview.open) return;
+    closePopovers();
+    imagePreviewContent.src = node.image.data;
+    imagePreviewContent.style.setProperty('--image-preview-ratio', String(node.image.width / node.image.height));
+    imagePreviewContent.alt = node.text || M.props.previewImage;
+    imagePreview.showModal();
+    imagePreviewClose.focus();
+}
+
+imagePreviewClose.addEventListener('click', () => imagePreview.close());
+imagePreview.addEventListener('click', (event) => {
+    if (event.target === imagePreview) imagePreview.close();
+});
+imagePreview.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        imagePreview.close();
+    }
+});
+// ネイティブ dialog の閉鎖時に後処理し、キャンバスに操作を戻す。
+imagePreview.addEventListener('close', () => {
+    if (imagePreview.open) return;
+    imagePreviewContent.removeAttribute('src');
+    imagePreviewContent.alt = '';
+    canvasEl.focus();
+});
+
+/**
+ * 画像にホバーしたときだけ現れる削除ボタンを画像の右上に置く。
+ * ボタン自体への移動でも表示を保ち、キーボードでフォーカスした場合にも操作できる。
+ * @param parent - 画像と削除ボタンを含むグループ。
+ * @param info - 画像を持つトピックの配置情報。
+ * @param imageX - 画像の左端。
+ * @param imageY - 画像の上端。
+ */
+function drawImageRemoveButton(parent: SVGGElement, info: NodeLayout, imageX: number, imageY: number): void {
+    const radius = 9;
+    const x = imageX + info.imageW - Math.min(radius, info.imageW / 2);
+    const y = imageY + Math.min(radius, info.imageH / 2);
+    const button = svg('g', {
+        class: 'topic-image-remove', role: 'button', tabindex: 0,
+        'aria-label': M.props.removeImage
+    }, parent);
+    svg('title', null, button).textContent = M.props.removeImage;
+    svg('circle', { cx: x, cy: y, r: radius, class: 'topic-image-remove-bg' }, button);
+    svg('path', {
+        d: `M ${x - 3.5} ${y - 3.5} L ${x + 3.5} ${y + 3.5} M ${x + 3.5} ${y - 3.5} L ${x - 3.5} ${y + 3.5}`,
+        class: 'topic-image-remove-mark', fill: 'none', 'pointer-events': 'none'
+    }, button);
+    // 画像の削除操作をトピック選択・ドラッグ・ダブルクリック編集へ伝えない。
+    button.addEventListener('pointerdown', (event) => {
+        if (event.button === 0) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    });
+    const remove = (): void => {
+        if (annotationEditing && !commitAnnotationEdit()) return;
+        if (editing) commitEdit();
+        removeTopicImage(info.node.id);
+        canvasEl.focus();
+    };
+    button.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        remove();
+    });
+    button.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            event.stopPropagation();
+            remove();
+        }
+    });
+}
+
+/**
+ * 画像の右下にリサイズハンドルを置く。削除ボタンと同じホバー範囲で表示する。
+ * @param parent - 画像のグループ。
+ * @param info - 画像を持つトピックの配置情報。
+ * @param imageX - 画像の左端。
+ * @param imageY - 画像の上端。
+ */
+function drawImageResizeHandle(parent: SVGGElement, info: NodeLayout, imageX: number, imageY: number): void {
+    const x = imageX + info.imageW;
+    const y = imageY + info.imageH;
+    const handle = svg('g', {
+        class: 'topic-image-resize', role: 'button', tabindex: 0,
+        'aria-label': M.props.resizeImage
+    }, parent);
+    svg('title', null, handle).textContent = M.props.resizeImage;
+    svg('rect', { x: x - 8, y: y - 8, width: 12, height: 12, rx: 2, class: 'topic-image-resize-bg' }, handle);
+    svg('path', {
+        d: `M ${x - 5} ${y + 1} L ${x + 1} ${y - 5} M ${x - 1} ${y + 1} L ${x + 1} ${y - 1}`,
+        class: 'topic-image-resize-mark', fill: 'none', 'pointer-events': 'none'
+    }, handle);
+    handle.addEventListener('pointerdown', (event) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (pointer || imageResize || !info.node.image) return;
+        if (annotationEditing && !commitAnnotationEdit()) return;
+        if (editing) commitEdit();
+        flushProps();
+        flushNote();
+        const current = layout.get(info.node.id);
+        if (!current || !current.node.image) return;
+        if (relationshipSourceId) setRelationshipSource(null);
+        select(current.node.id);
+        canvasEl.focus();
+        lastNodeDown = { id: null, time: 0, x: 0, y: 0 };
+        imageResize = {
+            node: current.node, image: current.node.image, pointerId: event.pointerId,
+            startX: event.clientX, startY: event.clientY, width: current.imageW, height: current.imageH,
+            scale: view.scale, tx: view.tx, ty: view.ty,
+            anchorX: current.x + (current.w - current.imageW) / 2,
+            anchorY: current.y + current.ls.padY + current.textRowH + IMAGE_GAP
+        };
+        svgEl.setPointerCapture(event.pointerId);
+        canvasEl.classList.add('resizing-image');
+        updateSelectionVisual();
+    });
+    handle.addEventListener('keydown', (event) => {
+        if (!['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'].includes(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const current = layout.get(info.node.id);
+        if (!current?.node.image) return;
+        const sign = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1;
+        const step = event.shiftKey ? 32 : 8;
+        const longest = Math.max(current.imageW, current.imageH);
+        const size = resizedTopicImageSize(current.imageW, current.imageH,
+            sign * step * current.imageW / longest, sign * step * current.imageH / longest);
+        current.node.image.displaySize = size;
+        commit();
+        nodesLayer.querySelector<SVGGElement>('.node[data-id="' + CSS.escape(info.node.id) + '"] .topic-image-resize')?.focus();
+    });
+}
+
+/**
+ * ドラッグ中の表示寸法で再配置し、画像左上が画面上で動かないようにパン位置を補正する。
+ * @param event - キャプチャ中のポインターイベント。
+ */
+function updateImageResize(event: PointerEvent): void {
+    const state = imageResize;
+    if (!state || state.pointerId !== event.pointerId) return;
+    const dx = (event.clientX - state.startX) / state.scale;
+    const dy = (event.clientY - state.startY) / state.scale;
+    if (state.size === undefined && Math.hypot(event.clientX - state.startX, event.clientY - state.startY) < 3) return;
+    const size = resizedTopicImageSize(state.width, state.height, dx, dy);
+    if (state.size === size) return;
+    state.size = size;
+    render();
+    const info = layout.get(state.node.id);
+    if (!info) return;
+    view.tx = state.tx + (state.anchorX - (info.x + (info.w - info.imageW) / 2)) * state.scale;
+    view.ty = state.ty + (state.anchorY - (info.y + info.ls.padY + info.textRowH + IMAGE_GAP)) * state.scale;
+    applyTransform();
+}
+
+/**
+ * リサイズを確定するか取り消す。確定時だけ表示寸法を保存し、Undo の単位をドラッグ一回にする。
+ * @param cancelled - Esc・ポインターキャンセルなどで取り消す場合は true。
+ */
+function finishImageResize(cancelled: boolean): void {
+    const state = imageResize;
+    if (!state) return;
+    imageResize = null;
+    canvasEl.classList.remove('resizing-image');
+    if (svgEl.hasPointerCapture(state.pointerId)) svgEl.releasePointerCapture(state.pointerId);
+    const target = index.get(state.node.id)?.node;
+    if (!cancelled && target === state.node && target.image === state.image && state.size !== undefined) {
+        state.image.displaySize = state.size;
+        commit();
+    } else {
+        view.tx = state.tx;
+        view.ty = state.ty;
+        render();
+    }
 }
 
 /**
@@ -1994,7 +2263,7 @@ function updateSelectionVisual(): void {
  * @returns 表示する場合は true。
  */
 function addButtonsVisible(): boolean {
-    return !editing && !addButtonsHidden && !(pointer && pointer.mode === 'node' && pointer.dragging);
+    return !editing && !imageResize && !addButtonsHidden && !(pointer && pointer.mode === 'node' && pointer.dragging);
 }
 
 /**
@@ -3394,7 +3663,8 @@ function positionEditor(): void {
     editorEl.style.top = view.ty + info.y * s + 'px';
     editorEl.style.width = width + 'px';
     editorEl.style.height = 'auto';
-    editorEl.style.height = Math.max(info.h * s, editorEl.scrollHeight) + 'px';
+    const textHeight = info.imageH ? info.textRowH + ls.padY * 2 : info.h;
+    editorEl.style.height = Math.max(textHeight * s, editorEl.scrollHeight) + 'px';
 }
 
 /**
@@ -3686,7 +3956,7 @@ svgEl.addEventListener('pointerdown',
      * @param e - ポインタイベント。
      */
     (e) => {
-        if (e.button !== 0 && e.button !== 1) {
+        if (imageResize || (e.button !== 0 && e.button !== 1)) {
             return;
         }
         closePopovers();
@@ -3752,9 +4022,10 @@ svgEl.addEventListener('pointerdown',
                 toggleSelection(id);
                 return;
             }
+            const previewImage = !e.altKey && !!target.closest('.topic-image-preview-target');
             const now = Date.now();
-            // 直前に同じノードでクリック(ドラッグなし)が完了していればダブルクリックとみなす
-            if (lastNodeDown.id === id && now - lastNodeDown.time < DOUBLE_CLICK_MS &&
+            // 画像のクリックはテキスト編集のダブルクリック判定から外す。
+            if (!previewImage && lastNodeDown.id === id && now - lastNodeDown.time < DOUBLE_CLICK_MS &&
                 Math.hypot(e.clientX - lastNodeDown.x, e.clientY - lastNodeDown.y) < DRAG_THRESHOLD) {
                 lastNodeDown = { id: null, time: 0, x: 0, y: 0 };
                 select(id);
@@ -3767,7 +4038,7 @@ svgEl.addEventListener('pointerdown',
             if (target.closest('.note-icon')) {
                 openNotePanel();
             }
-            pointer = { mode: 'node', id, startX: e.clientX, startY: e.clientY, dragging: false, target: null, stay: false, pointerId: e.pointerId };
+            pointer = { mode: 'node', id, previewImage, startX: e.clientX, startY: e.clientY, dragging: false, target: null, stay: false, pointerId: e.pointerId };
             svgEl.setPointerCapture(e.pointerId);
             return;
         }
@@ -3826,6 +4097,10 @@ svgEl.addEventListener('pointermove',
      * @param e - ポインタイベント。
     */
     (e) => {
+        if (imageResize) {
+            updateImageResize(e);
+            return;
+        }
         if (relationshipSourceId) {
             const hoveredNode = (e.target as Element).closest<SVGGElement>('.node[data-id]');
             updateRelationshipPreview(e.clientX, e.clientY, hoveredNode?.getAttribute('data-id') || null);
@@ -3923,6 +4198,11 @@ function endPointer(e: PointerEvent | null, cancelled: boolean): void {
         return;
     }
     if (!cancelled && p.mode === 'node' && !p.dragging && e) {
+        if (p.previewImage) {
+            lastNodeDown = { id: null, time: 0, x: 0, y: 0 };
+            if (Math.hypot(e.clientX - p.startX, e.clientY - p.startY) < DRAG_THRESHOLD) openImagePreview(p.id);
+            return;
+        }
         // クリック完了を記録 (ダブルクリック判定用)
         lastNodeDown = { id: p.id, time: Date.now(), x: e.clientX, y: e.clientY };
     }
@@ -3956,8 +4236,19 @@ function drawMarquee(p: MarqueePointer): void {
     marqueeRect.setAttribute('height', String(Math.abs(p.end.y - p.start.y)));
 }
 
-svgEl.addEventListener('pointerup', (e) => endPointer(e, false));
-svgEl.addEventListener('pointercancel', (e) => endPointer(e, true));
+svgEl.addEventListener('pointerup', (e) => {
+    if (imageResize?.pointerId === e.pointerId) {
+        updateImageResize(e);
+        finishImageResize(false);
+    } else endPointer(e, false);
+});
+svgEl.addEventListener('pointercancel', (e) => {
+    if (imageResize?.pointerId === e.pointerId) finishImageResize(true);
+    else endPointer(e, true);
+});
+svgEl.addEventListener('lostpointercapture', (e) => {
+    if (imageResize?.pointerId === e.pointerId) finishImageResize(true);
+});
 
 canvasEl.addEventListener('wheel',
     /**
@@ -3967,6 +4258,7 @@ canvasEl.addEventListener('wheel',
      */
     (e) => {
         e.preventDefault();
+        if (imageResize) return;
         if (e.ctrlKey || e.metaKey) {
             const c = canvasSize();
             const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? c.h : 1);
@@ -4009,6 +4301,10 @@ function handleCanvasKey(e: KeyboardEvent): boolean {
     }
     const mod = e.ctrlKey || e.metaKey;
     const key = e.key;
+    if (imageResize) {
+        if (key === 'Escape') finishImageResize(true);
+        return true;
+    }
     if (mod && !e.altKey && (key === 'f' || key === 'F')) {
         searchInput.focus();
         searchInput.select();
@@ -4158,6 +4454,7 @@ function handleCanvasKey(e: KeyboardEvent): boolean {
 
 // webview 外 (タブの閉じるボタン、他のエディタ等) へフォーカスが移る際に入力途中の内容を反映する
 window.addEventListener('blur', () => {
+    if (imageResize) finishImageResize(true);
     syncEditDraft();
     flushNote();
     flushProps();
@@ -4179,7 +4476,7 @@ document.addEventListener('visibilitychange', () => {
  * @returns 扱う場合は true。
  */
 function clipboardAllowed(e: ClipboardEvent): boolean {
-    return !!(doc && !editing && !isTextInput(e.target) && selectedId);
+    return !!(doc && !editing && !imagePreview.open && !isTextInput(e.target) && selectedId);
 }
 
 /**
@@ -4237,9 +4534,46 @@ document.addEventListener('cut',
         deleteTopics(entries);
     });
 
+/**
+ * クリップボードの画像を PNG に変換して貼り付け時のトピックに保存する。
+ * @param file - クリップボードのラスター画像。
+ * @param target - 貼り付け開始時に選択していたトピック。
+ * @param failureMessage - 読み込めなかったときに表示する文言。既定は貼り付け用、ファイル選択からは挿入用を渡す。
+ */
+async function pasteTopicImage(file: File, target: Topic, failureMessage: string = M.errors.imagePasteFailed): Promise<void> {
+    const currentDoc = doc;
+    try {
+        if (file.size > 20 * 1024 * 1024 || !/^image\/(png|jpeg|webp|gif|bmp)$/.test(file.type)) {
+            throw new Error('Unsupported image');
+        }
+        const bitmap = await createImageBitmap(file);
+        let image: TopicImage;
+        try {
+            const ratio = Math.min(1, MAX_TOPIC_IMAGE_SIZE / bitmap.width, MAX_TOPIC_IMAGE_SIZE / bitmap.height);
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(bitmap.width * ratio));
+            canvas.height = Math.max(1, Math.round(bitmap.height * ratio));
+            const context = canvas.getContext('2d');
+            if (!context) throw new Error('Canvas unavailable');
+            context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+            image = { data: canvas.toDataURL('image/png'), width: canvas.width, height: canvas.height };
+        } finally {
+            bitmap.close();
+        }
+        // 読み込み中に対象が削除・再読み込みされた場合は別トピックへ貼り付けない。
+        if (doc !== currentDoc || index.get(target.id)?.node !== target) return;
+        if (!isTopicImage(image)) throw new Error('Invalid image data');
+        target.image = image;
+        commit();
+        if (selectedId === target.id) ensureVisible(target.id);
+    } catch {
+        vscode.postMessage({ type: 'error', message: failureMessage });
+    }
+}
+
 document.addEventListener('paste',
     /**
-     * 主選択の子として貼り付け、貼り付けた最初のトピックを選択する。
+     * 画像は主選択の中に埋め込み、テキストは主選択の子として貼り付ける。
      * 直前にコピーしたトピックと同じテキストなら構造（メモ・スタイル等）ごと複製し、それ以外はインデント付きテキストとして取り込む。
      * @param e - クリップボードイベント。
      */
@@ -4247,9 +4581,20 @@ document.addEventListener('paste',
         if (!clipboardAllowed(e)) {
             return;
         }
-        const text = e.clipboardData!.getData('text/plain');
+        const data = e.clipboardData;
+        const target = selected();
+        if (!data || !target) return;
+        const imageItem = Array.from(data.items).find((item) => item.kind === 'file' && item.type.startsWith('image/'));
+        const imageFile = imageItem?.getAsFile() || Array.from(data.files).find((file) => file.type.startsWith('image/'));
+        if (imageItem || imageFile) {
+            e.preventDefault();
+            if (imageFile) void pasteTopicImage(imageFile, target.node);
+            else vscode.postMessage({ type: 'error', message: M.errors.imagePasteFailed });
+            return;
+        }
+        const text = data.getData('text/plain');
         let nodes: Topic[];
-        if (clipboard && (text === clipboard.text || !text)) {
+        if (clipboard && (text === clipboard.text || !text) && data.types.includes('text/plain')) {
             nodes = clipboard.nodes.map(cloneWithNewIds);
             // フリートピックをコピーした場合も、貼り付け先は木の中なので位置は持たせない
             nodes.forEach((n) => delete n.position);
@@ -4347,6 +4692,7 @@ const ICONS: Record<string, string> = {
     label: '<path d="M1.5 3.5h6.5l6 4.5-6 4.5H1.5z"/><circle cx="5" cy="8" r="1.1"/>',
     link: '<path d="M6.8 9.2a3 3 0 0 0 4.3 0l2-2a3 3 0 0 0-4.3-4.3l-.9.9"/><path d="M9.2 6.8a3 3 0 0 0-4.3 0l-2 2a3 3 0 0 0 4.3 4.3l.9-.9"/>',
     note: '<rect x="2.5" y="1.5" width="11" height="13" rx="1.5"/><path d="M5 5h6M5 8h6M5 11h3.5"/>',
+    image: '<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><circle cx="5.5" cy="6" r="1.2"/><path d="m2 12 4-4 3 3 2-2 3.5 3.5"/>',
     textColor: '<path d="M4 12 8 2.5 12 12M5.5 8.5h5"/>',
     search: '<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 4 4"/>',
     next: '<path d="m6 3.5 4.5 4.5L6 12.5"/>',
@@ -4492,12 +4838,12 @@ $('toolbar').addEventListener('wheel',
 /**
  * ツールバーが入りきらないときに文字のラベルを隠すボタンの順（先頭から隠す）。
  * 元に戻す・次へ・全体表示のようにアイコンの意味が広く知られているボタンと、選択中のトピックの横の書式バーからも
- * 同じ操作ができるメモ・ラベル・リンクを先に隠し、削除はその次とする。
+ * 同じ操作ができるメモ・画像・ラベル・リンクを先に隠し、削除はその次とする。
  * トピックの追加・注釈・エクスポート・プロパティのようにアイコンだけでは分かりにくいボタンのラベルは最後まで残す。
  * ここにないボタン（拡大・縮小）はもともとアイコンだけで表示する。
  */
 const TOOLBAR_LABEL_COLLAPSE_ORDER: readonly string[] = [
-    'btn-undo', 'btn-redo', 'btn-search-next', 'btn-fit', 'btn-note', 'btn-label', 'btn-link', 'btn-delete',
+    'btn-undo', 'btn-redo', 'btn-search-next', 'btn-fit', 'btn-note', 'btn-image', 'btn-label', 'btn-link', 'btn-delete',
     'btn-properties', 'btn-export', 'btn-add-floating', 'btn-add-parent', 'btn-relationship', 'btn-boundary',
     'btn-summary', 'btn-add-sibling', 'btn-add-child'
 ];
@@ -4559,7 +4905,7 @@ onClick('btn-export-drawio', () => {
     exportImage('drawio');
 });
 for (const el of document.querySelectorAll<HTMLButtonElement>('#context-bar [data-proxy]')) {
-    // 書式バーのメモ・ラベル・リンクは、ツールバーの同じボタンと同じ処理にする
+    // 書式バーのメモ・ラベル・リンク・画像は、ツールバーの同じボタンと同じ処理にする
     el.addEventListener('click', () => $<HTMLButtonElement>(el.dataset.proxy!).click());
 }
 $('ctx-color').addEventListener('click', (e) => togglePopover(stylePopover, e.currentTarget as HTMLElement, buildStylePopover));
@@ -4571,6 +4917,29 @@ onClick('btn-note', () => {
     }
 });
 onClick('btn-note-close', closeNotePanel);
+
+const imageFileInput = $<HTMLInputElement>('image-file');
+/**
+ * 画像ボタンを押したときの主選択。ファイル選択中に選択が変わっても、押したときのトピックへ挿入する。
+ * ファイル選択をキャンセルすると change が発生せず値が残るが、次にボタンを押したときに上書きするため挿入には使われない。
+ */
+let imageInsertTarget: Topic | null = null;
+onClick('btn-image', () => {
+    const sel = selected();
+    if (!sel) return;
+    imageInsertTarget = sel.node;
+    // 同じファイルを続けて選んでも change が発生するよう、前回の選択を消してから開く
+    imageFileInput.value = '';
+    imageFileInput.click();
+});
+imageFileInput.addEventListener('change', () => {
+    const file = imageFileInput.files?.[0];
+    const target = imageInsertTarget;
+    imageInsertTarget = null;
+    imageFileInput.value = '';
+    if (file && target) void pasteTopicImage(file, target, M.errors.imageInsertFailed);
+    canvasEl.focus();
+});
 onClick('btn-style', (e) => togglePopover(stylePopover, e.currentTarget as HTMLElement, buildStylePopover));
 onClick('btn-open-text', () => vscode.postMessage({ type: 'openAsText' }));
 
@@ -4605,6 +4974,7 @@ function updateToolbar(): void {
     relationshipButton.setAttribute('aria-pressed', String(relationshipSourceId !== null));
     $<HTMLButtonElement>('btn-label').disabled = !hasSel;
     $<HTMLButtonElement>('btn-link').disabled = !hasSel;
+    $<HTMLButtonElement>('btn-image').disabled = !hasSel;
     $('btn-note').classList.toggle('active', !notePanel.hidden);
     updatePropertyPanel();
     if (doc) {
@@ -4844,7 +5214,7 @@ let propTimer: ReturnType<typeof setTimeout> | null = null;
 let propertiesVisible = savedState.propertiesVisible === true;
 /** パネル内で既知として扱い、「その他のプロパティ」に出さないトピックのキー。 */
 // 旧形式 markers は読み書き互換のため既知キーに含めるが、編集 UI には表示しない。
-const PROP_KNOWN_KEYS = ['id', 'text', 'label', 'link', 'position', 'markers', 'note', 'style', 'collapsed', 'children'];
+const PROP_KNOWN_KEYS = ['id', 'text', 'label', 'link', 'position', 'markers', 'note', 'image', 'style', 'collapsed', 'children'];
 
 /**
  * 表示位置とプロパティパネルの表示状態を保存する。Webview が再生成されたときに復元する。
@@ -4908,6 +5278,7 @@ function updatePropertyPanel(): void {
         return;
     }
     const n = sel.node;
+    $<HTMLButtonElement>('prop-image-remove').disabled = !n.image;
     const same = propText.dataset.id === n.id;
     $('prop-kind').textContent = kindLabel(sel);
     if (!same || document.activeElement !== propText) {
@@ -5059,6 +5430,20 @@ propCollapsed.addEventListener('change', () => {
         toggleCollapse(target.node.id);
     }
 });
+/**
+ * 指定トピックから画像だけを削除して文書へ反映する。
+ * @param id - 画像を削除するトピック ID。
+ */
+function removeTopicImage(id: string): void {
+    const target = index.get(id);
+    if (!target?.node.image) return;
+    delete target.node.image;
+    commit();
+}
+onClick('prop-image-remove', () => {
+    const target = propTarget();
+    if (target) removeTopicImage(target.node.id);
+});
 propX.addEventListener('change', setPropPosition);
 propY.addEventListener('change', setPropPosition);
 onClick('btn-properties', () => {
@@ -5163,9 +5548,18 @@ function buildDrawioExport(): { model: string; svgText: string } {
             : `shape=partialRectangle;top=0;left=0;right=0;bottom=1;whiteSpace=wrap;html=0;align=center;verticalAlign=middle;`
             + `fillColor=none;strokeColor=${c.branch};strokeWidth=1.5;${font}`;
         vertices.push({
-            id, text: info.node.text, x: p.x, y: p.y, w: info.w, h: info.h, style,
+            id, text: info.node.text, x: p.x, y: p.y, w: info.w, h: info.h,
+            style: info.node.image ? style + `verticalAlign=top;spacingTop=${info.ls.padY};` : style,
             tooltip: info.node.note || undefined, link: info.node.link || undefined
         });
+        if (info.node.image && info.imageH) {
+            vertices.push({
+                id: 'image:' + info.node.id, parent: id, text: '',
+                x: (info.w - info.imageW) / 2, y: info.ls.padY + info.textRowH + IMAGE_GAP,
+                w: info.imageW, h: info.imageH,
+                style: 'shape=image;imageAspect=0;image=data:image/png,' + info.node.image.data.slice('data:image/png;base64,'.length) + ';'
+            });
+        }
         if (info.node.label) {
             const fs = topicLabelFontSize(info);
             const w = Math.ceil(topicLabelWidth(info)) + 8;
@@ -5300,6 +5694,8 @@ function loadText(rawText: string): void {
     if (text === lastText) {
         return;
     }
+    if (imageResize) finishImageResize(true);
+    if (imagePreview.open) imagePreview.close();
     if (!text.trim()) {
         // 空ファイルは既定の内容で初期化する
         doc = createDefaultDoc({ central: M.topics.central, main: (n) => format(M.topics.mainNumbered, n) });

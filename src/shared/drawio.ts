@@ -15,6 +15,8 @@ export const DRAWIO_SVG_EXTENSION = '.drawio.svg';
 export interface DrawioVertex {
     /** 図の中で一意な ID。線の source・target から参照する。 */
     id: string;
+    /** 親図形の ID。指定時の座標は親図形の左上を原点とする。 */
+    parent?: string;
     /** 表示する文字。改行を含み得る。空なら文字なし。 */
     text: string;
     /** 左端。 */
@@ -122,13 +124,14 @@ export function pathPoints(d: string): { x: number; y: number }[] {
 function vertexXml(v: DrawioVertex): string {
     const geometry = `<mxGeometry x="${num(v.x)}" y="${num(v.y)}" width="${num(v.w)}" height="${num(v.h)}" as="geometry"/>`;
     const style = escapeXmlAttribute(v.style);
+    const parent = escapeXmlAttribute(v.parent || '1');
     if (v.tooltip || v.link) {
         const extra = (v.tooltip ? ` tooltip="${escapeXmlAttribute(v.tooltip)}"` : '')
             + (v.link ? ` link="${escapeXmlAttribute(v.link)}"` : '');
         return `<UserObject label="${escapeXmlAttribute(v.text)}"${extra} id="${escapeXmlAttribute(v.id)}">`
-            + `<mxCell style="${style}" vertex="1" parent="1">${geometry}</mxCell></UserObject>`;
+            + `<mxCell style="${style}" vertex="1" parent="${parent}">${geometry}</mxCell></UserObject>`;
     }
-    return `<mxCell id="${escapeXmlAttribute(v.id)}" value="${escapeXmlAttribute(v.text)}" style="${style}" vertex="1" parent="1">`
+    return `<mxCell id="${escapeXmlAttribute(v.id)}" value="${escapeXmlAttribute(v.text)}" style="${style}" vertex="1" parent="${parent}">`
         + `${geometry}</mxCell>`;
 }
 

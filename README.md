@@ -10,7 +10,7 @@ Right-click a folder or file in the Explorer and choose **New Mind Map...**, or 
 
 ## Choose a layout
 
-Choose a layout and theme from the toolbar. These diagrams show the three arrangements.
+Choose a layout and theme from the toolbar. These screenshots show the three arrangements.
 
 **Mind Map** — branches on both sides
 
@@ -24,7 +24,7 @@ Choose a layout and theme from the toolbar. These diagrams show the three arrang
 
 ![Org Chart layout with topics arranged top to bottom](./resources/readme-org.png)
 
-New maps use the **Rainbow** theme. **Classic**, **Business**, and **Dark** are also available. Layout and theme are saved with the map.
+New maps use the **Rainbow** theme. **Classic**, **Business**, and **Dark** are also available. Layout and theme are saved with the map. Topics below the main topics are filled with a lighter shade of their parent topic's color, getting lighter at each level.
 
 ## Build and rearrange topics
 
@@ -35,6 +35,10 @@ Drag a topic onto another to make it a child; drop near an edge to place it befo
 ![A floating topic separated from the main map](./resources/readme-floating.png)
 
 Use `Ctrl` or `Shift`+click, or drag across the canvas, to select multiple topics. Paste an indented outline or bullet list to create a branch. Edit topic text in the properties panel or press `F2`.
+
+Copy an image (including a screenshot), select a topic and press `Ctrl+V` to embed it below the topic text, or click **Image** on the toolbar or the formatting bar to choose an image file (PNG, JPEG, WebP, GIF or BMP, up to 20 MB). Images are saved in the `.openmind` file, resized to at most 1024 pixels on the longest side and displayed proportionally. Pasting or inserting another image replaces it. Hover over the image and drag its lower-right handle to resize it proportionally (up to 1024 map pixels on the longest side). Press `Esc` to cancel the drag. The displayed size is saved without changing the stored PNG. Click the image to open a larger preview fitted to the editor, and close it with `Esc`, the close button, or a click outside the preview. Previewing does not change the saved size. Click the × in the upper-right corner to remove the image, or use the properties panel.
+
+![A topic with an embedded chart image below its text](./resources/readme-image.png)
 
 ## Add notes and connections
 

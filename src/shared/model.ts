@@ -51,6 +51,8 @@ export interface Topic {
     label?: string;
     /** http(s) または mailto のリンク。無効な値は読み込み時に除去する。 */
     link?: string;
+    /** トピック内に埋め込む画像。 */
+    image?: TopicImage;
     /** 個別スタイル。空の場合は保存しない。 */
     style?: TopicStyle;
     /** 折りたたみ状態。true の場合のみ保存する。中心トピックは常に false。 */
@@ -63,6 +65,21 @@ export interface Topic {
     /** 定義外のキーを保持するための拡張領域。 */
     [key: string]: unknown;
 }
+
+/** トピック画像。外部ファイルを参照せず PNG を文書に埋め込む。 */
+export interface TopicImage {
+    /** Base64 の PNG data URL。 */
+    data: string;
+    /** 保存画像の幅（px）。 */
+    width: number;
+    /** 保存画像の高さ（px）。 */
+    height: number;
+    /** 任意指定の表示上の長辺（px）。未指定なら既定の枠内に収める。 */
+    displaySize?: number;
+}
+
+/** 保存する画像の最大辺（px）。 */
+export const MAX_TOPIC_IMAGE_SIZE = 1024;
 
 /** フリートピックの位置（px）。 */
 export interface TopicPosition {
@@ -120,7 +137,7 @@ export interface MapRelationship {
 }
 
 /** 保存時に既知として扱うトピックのキー。これ以外のキーは末尾にそのまま書き戻す。 */
-const NODE_KEYS = ['id', 'text', 'position', 'markers', 'note', 'label', 'link', 'style', 'collapsed', 'children'];
+const NODE_KEYS = ['id', 'text', 'position', 'markers', 'note', 'label', 'link', 'image', 'style', 'collapsed', 'children'];
 
 /** 位置の値が不正なフリートピックを並べるときの縦の間隔（px）。位置が重ならないようにする。 */
 const FALLBACK_FLOATING_STEP = 60;
@@ -167,6 +184,59 @@ export function isSafeLink(value: unknown): value is string {
     } catch {
         return false;
     }
+}
+
+/**
+ * 外部 URL や SVG を拒否し、埋め込み PNG と有効な寸法だけを受け付ける。
+ * @param value - 文書中の画像候補。
+ * @returns 有効な PNG data URL と整数寸法を持つ場合は true。
+ */
+export function isTopicImage(value: unknown): value is TopicImage {
+    if (!isPlainObject(value) || typeof value.data !== 'string' ||
+        !value.data.startsWith('data:image/png;base64,iVBORw0KGgo') || value.data.length > 8 * 1024 * 1024 ||
+        typeof value.width !== 'number' || typeof value.height !== 'number' ||
+        !Number.isInteger(value.width) || !Number.isInteger(value.height) ||
+        value.width < 1 || value.height < 1 || value.width > MAX_TOPIC_IMAGE_SIZE || value.height > MAX_TOPIC_IMAGE_SIZE) return false;
+    if (value.displaySize !== undefined && !isTopicImageDisplaySize(value.displaySize)) return false;
+    const base64 = value.data.slice('data:image/png;base64,'.length);
+    return base64.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(base64);
+}
+
+/**
+ * 画像の表示上の長辺として保存可能な値かを調べる。
+ * @param value - 表示サイズの候補。
+ * @returns 1〜1024 の整数なら true。
+ */
+function isTopicImageDisplaySize(value: unknown): value is number {
+    return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= MAX_TOPIC_IMAGE_SIZE;
+}
+
+/**
+ * 保存画像の縦横比を保った表示寸法を計算する。既定は 280×200px の枠内に収める。
+ * @param image - 保存画像。
+ * @param displaySize - ドラッグ中の表示長辺。省略時は保存済みの長辺を使用する。
+ * @returns 表示幅と高さ（マップ座標）。
+ */
+export function topicImageDisplayDimensions(image: TopicImage, displaySize = image.displaySize): { width: number; height: number } {
+    const scale = displaySize === undefined
+        ? Math.min(1, 280 / image.width, 200 / image.height)
+        : displaySize / Math.max(image.width, image.height);
+    return { width: image.width * scale, height: image.height * scale };
+}
+
+/**
+ * 右下ハンドルの移動量を画像の対角線に投影し、縦横比を維持した表示長辺を求める。
+ * @param width - ドラッグ開始時の表示幅。
+ * @param height - ドラッグ開始時の表示高さ。
+ * @param dx - 横方向の移動量（マップ座標）。
+ * @param dy - 縦方向の移動量（マップ座標）。
+ * @returns 表示長辺（整数 px）。通常の最小値は 24、最大値は 1024。
+ */
+export function resizedTopicImageSize(width: number, height: number, dx: number, dy: number): number {
+    const longest = Math.max(width, height);
+    const factor = 1 + (dx * width + dy * height) / (width * width + height * height);
+    return Math.max(Math.min(24, Math.max(1, Math.round(longest))),
+        Math.min(MAX_TOPIC_IMAGE_SIZE, Math.round(longest * factor)));
 }
 
 /**
@@ -304,6 +374,11 @@ export function normalizeDoc(raw: unknown): MindmapDoc {
         if (n.link !== undefined && !isSafeLink(n.link)) {
             delete n.link;
         }
+        // 表示寸法だけが不正な場合は画像本体を残して既定寸法に戻す。
+        if (isPlainObject(n.image) && !isTopicImageDisplaySize(n.image.displaySize)) delete n.image.displaySize;
+        if (n.image !== undefined && !isTopicImage(n.image)) {
+            delete n.image;
+        }
         if (n.style !== undefined && !isPlainObject(n.style)) {
             delete n.style;
         }
@@ -363,7 +438,7 @@ function isValidPosition(value: unknown): value is TopicPosition {
 
 /**
  * トピックを保存用のプレーンオブジェクトへ変換する。
- * 既知キーは id, text, position, markers, note, label, link, style, collapsed の順に並べ、未知キーを続け、children を最後に置く。markers は旧形式互換のため保持する。
+ * 既知キーは id, text, position, markers, note, label, link, image, style, collapsed の順に並べ、未知キーを続け、children を最後に置く。markers は旧形式互換のため保持する。
  * position はフリートピックだけが持つ。
  * 空の markers・note・style と false の collapsed は出力しない。
  * @param n - 変換するトピック。
@@ -385,6 +460,10 @@ export function serializeNode(n: Topic): Record<string, unknown> {
     }
     if (n.link) {
         o.link = n.link;
+    }
+    if (isTopicImage(n.image)) {
+        o.image = { data: n.image.data, width: n.image.width, height: n.image.height,
+            ...(n.image.displaySize !== undefined ? { displaySize: n.image.displaySize } : {}) };
     }
     if (n.style && Object.keys(n.style).length) {
         o.style = Object.assign({}, n.style);

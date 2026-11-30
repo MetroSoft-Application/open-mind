@@ -15,15 +15,15 @@ export interface Theme {
     rootFill: string;
     /** 中心トピックの文字色。 */
     rootText: string;
-    /** 主トピックの塗り色。null の場合は枝の色で塗る。 */
+    /** 主トピックの塗り色。現在は描画に使用せず、主トピックはどのテーマでも枝の色で塗る。 */
     mainFill: string | null;
-    /** 主トピックの文字色。枝色で塗るテーマではコントラスト値から決める。 */
+    /** 主トピックの文字色。現在は描画に使用せず、文字色は枝の色に対するコントラスト値から決める。 */
     mainText: string;
-    /** 主トピックの枠線色。 */
+    /** 主トピックの枠線色。現在は描画に使用せず、主トピックは枠線なしで描く。 */
     mainStroke: string;
     /** サブトピックの文字色。 */
     subText: string;
-    /** 既定の枝の色。 */
+    /** 既定の枝の色。branchColors がないテーマでは、主トピックとサブトピックの塗りの基準色にも使う。 */
     line: string;
     /** 主トピックごとに順番に割り当てる枝の色。null の場合は line を使う。 */
     branchColors: readonly string[] | null;
@@ -123,6 +123,27 @@ export function colorContrastRatio(foreground: string, background: string): numb
     const a = relativeLuminance(foreground);
     const b = relativeLuminance(background);
     return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+/**
+ * 2色を指定の比率で混ぜる。
+ * @param from - 混合元の色（#RRGGBB）。
+ * @param to - 混合先の色（#RRGGBB）。
+ * @param ratio - 混合先の割合（0 で from、1 で to）。範囲外は 0 から 1 に丸める。
+ * @returns 混ぜた色（#rrggbb）。どちらかの形式が不正な場合は from をそのまま返す。
+ */
+export function mixColor(from: string, to: string, ratio: number): string {
+    const a = /^#([0-9a-f]{6})$/i.exec(from);
+    const b = /^#([0-9a-f]{6})$/i.exec(to);
+    if (!a || !b) return from;
+    const r = Math.min(1, Math.max(0, ratio));
+    let out = '#';
+    for (const offset of [0, 2, 4]) {
+        const x = parseInt(a[1].slice(offset, offset + 2), 16);
+        const y = parseInt(b[1].slice(offset, offset + 2), 16);
+        out += Math.round(x + (y - x) * r).toString(16).padStart(2, '0');
+    }
+    return out;
 }
 
 /**

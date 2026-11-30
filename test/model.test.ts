@@ -19,6 +19,8 @@ import {
     isThemeId,
     normalizeDoc,
     normalizeLineEndings,
+    topicImageDisplayDimensions,
+    resizedTopicImageSize,
     parseOutline,
     removeTopicKeepChildren,
     serializeDoc,
@@ -35,6 +37,52 @@ function sequentialIds(): () => string {
     let i = 0;
     return () => 'id' + ++i;
 }
+
+describe('topic images', () => {
+    const image = {
+        data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j1ZkAAAAASUVORK5CYII=',
+        width: 1, height: 1
+    };
+
+    it('埋め込み画像を保存・再読込・トピック複製で保持する', () => {
+        const doc = normalizeDoc({ root: { text: '画像', image } });
+        const restored = normalizeDoc(JSON.parse(serializeDoc(doc)));
+        expect(restored.root.image).toEqual(image);
+        expect(cloneWithNewIds(restored.root).image).toEqual(image);
+        expect(cloneWithNewIds(restored.root).id).not.toBe(restored.root.id);
+    });
+
+    it('表示サイズを保存・復元しても PNG データと元の寸法を変更しない', () => {
+        const resized = { ...image, width: 800, height: 400, displaySize: 640 };
+        const doc = normalizeDoc({ root: { text: '', image: resized } });
+        expect(normalizeDoc(JSON.parse(serializeDoc(doc))).root.image).toEqual(resized);
+        expect(topicImageDisplayDimensions(resized)).toEqual({ width: 640, height: 320 });
+        expect(topicImageDisplayDimensions(resized, 200)).toEqual({ width: 200, height: 100 });
+        expect(topicImageDisplayDimensions({ ...resized, displaySize: undefined })).toEqual({ width: 280, height: 140 });
+        expect(normalizeDoc({ root: { text: '', image: { ...resized, displaySize: -1 } } }).root.image)
+            .toEqual({ ...image, width: 800, height: 400 });
+    });
+
+    it('対角線方向のドラッグで縦横比を保ち、表示長辺を制限する', () => {
+        expect(resizedTopicImageSize(200, 100, 100, 50)).toBe(300);
+        expect(resizedTopicImageSize(100, 200, -50, -100)).toBe(100);
+        expect(resizedTopicImageSize(200, 100, 5000, 2500)).toBe(1024);
+        expect(resizedTopicImageSize(200, 100, -5000, -2500)).toBe(24);
+        expect(resizedTopicImageSize(200, 100, 0, 0)).toBe(200);
+    });
+
+    it('外部 URL・SVG・不正なサイズを読み込み時に除去する', () => {
+        for (const bad of [
+            { ...image, data: 'https://example.com/image.png' },
+            { ...image, data: 'data:image/svg+xml;base64,AAAA' },
+            { ...image, width: 0 },
+            { ...image, height: 1025 },
+            { ...image, width: 1.5 }
+        ]) {
+            expect(normalizeDoc({ root: { text: '', image: bad } }).root.image).toBeUndefined();
+        }
+    });
+});
 
 describe('normalizeDoc', () => {
     it('オブジェクトでない入力と root のない入力を、表示言語に依存しない理由コード付きで拒否する', () => {
