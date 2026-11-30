@@ -86,6 +86,7 @@
             "sibling": "兄弟トピックを追加 (Enter)"
         },
         "props": {
+            "removeImage": "画像を削除",
             "title": "プロパティ",
             "close": "閉じる",
             "empty": "トピックを選択すると、ここでプロパティを編集できます。",
@@ -119,6 +120,7 @@
         },
         "statusbar": "Tab: 子を追加 / Enter: 兄弟を追加 / Ctrl+Enter: 親を挿入 / 背景ドラッグ: 範囲選択 / Ctrl/Cmd+ドラッグ: 追加選択 / 中ボタン+ドラッグ: パン / 背景ダブルクリック: フリートピック / F2・Space: 編集 / Delete: 削除 / Ctrl+ホイール: ズーム",
         "errors": {
+            "imagePasteFailed": "画像を貼り付けられませんでした。対応形式の画像（20 MB 以下）をコピーしてください。",
             "cannotLoad": "このファイルはマインドマップとして読み込めませんでした。",
             "invalidLink": "リンクには http、https、または mailto の有効な URL を入力してください。",
             "openAsText": "テキストエディタで開く",
@@ -235,6 +237,7 @@
             "sibling": "Add a sibling topic (Enter)"
         },
         "props": {
+            "removeImage": "Remove image",
             "title": "Properties",
             "close": "Close",
             "empty": "Select a topic to edit its properties here.",
@@ -268,6 +271,7 @@
         },
         "statusbar": "Tab: subtopic / Enter: sibling / Ctrl+Enter: parent / Drag background: select area / Ctrl/Cmd+drag: add selection / Middle-drag: pan / Double-click background: floating topic / F2, Space: edit / Delete: delete / Ctrl+wheel: zoom",
         "errors": {
+            "imagePasteFailed": "Could not paste image. Copy a supported image (20 MB or less).",
             "cannotLoad": "This file couldn't be opened as a mind map.",
             "invalidLink": "Enter a valid http, https, or mailto URL.",
             "openAsText": "Open in Text Editor",
@@ -384,6 +388,7 @@
             "sibling": "添加同级主题 (Enter)"
         },
         "props": {
+            "removeImage": "删除图片",
             "title": "属性",
             "close": "关闭",
             "empty": "选择一个主题即可在此编辑其属性。",
@@ -417,6 +422,7 @@
         },
         "statusbar": "Tab: 子主题 / Enter: 同级主题 / Ctrl+Enter: 父主题 / 拖动背景: 框选 / Ctrl/Cmd+拖动: 添加选择 / 中键拖动: 平移 / 双击背景: 自由主题 / F2、Space: 编辑 / Delete: 删除 / Ctrl+滚轮: 缩放",
         "errors": {
+            "imagePasteFailed": "无法粘贴图片。请复制支持的图片（不超过 20 MB）。",
             "cannotLoad": "无法将此文件作为思维导图打开。",
             "invalidLink": "请输入有效的 http、https 或 mailto URL。",
             "openAsText": "在文本编辑器中打开",
@@ -533,6 +539,7 @@
             "sibling": "형제 토픽 추가 (Enter)"
         },
         "props": {
+            "removeImage": "이미지 제거",
             "title": "속성",
             "close": "닫기",
             "empty": "토픽을 선택하면 여기에서 속성을 편집할 수 있습니다.",
@@ -566,6 +573,7 @@
         },
         "statusbar": "Tab: 하위 토픽 / Enter: 형제 토픽 / Ctrl+Enter: 상위 토픽 / 배경 드래그: 영역 선택 / Ctrl/Cmd+드래그: 선택 추가 / 가운데 버튼+드래그: 이동 / 배경 더블클릭: 자유 토픽 / F2, Space: 편집 / Delete: 삭제 / Ctrl+휠: 확대/축소",
         "errors": {
+            "imagePasteFailed": "이미지를 붙여넣을 수 없습니다. 지원하는 이미지(20 MB 이하)를 복사하세요.",
             "cannotLoad": "이 파일을 마인드맵으로 열 수 없습니다.",
             "invalidLink": "유효한 http, https 또는 mailto URL을 입력하세요.",
             "openAsText": "텍스트 편집기에서 열기",
@@ -682,6 +690,7 @@
             "sibling": "Ajouter un sujet de même niveau (Entrée)"
         },
         "props": {
+            "removeImage": "Supprimer l’image",
             "title": "Propriétés",
             "close": "Fermer",
             "empty": "Sélectionnez un sujet pour modifier ses propriétés ici.",
@@ -715,6 +724,7 @@
         },
         "statusbar": "Tab : sous-sujet / Entrée : même niveau / Ctrl+Entrée : parent / Glisser le fond : sélectionner une zone / Ctrl/Cmd+glisser : ajouter / Bouton molette+glisser : déplacer / Double-clic sur le fond : sujet flottant / F2, Espace : modifier / Suppr : supprimer / Ctrl+molette : zoom",
         "errors": {
+            "imagePasteFailed": "Impossible de coller l’image. Copiez une image compatible (20 Mo maximum).",
             "cannotLoad": "Impossible d'ouvrir ce fichier en tant que carte mentale.",
             "invalidLink": "Saisissez une URL http, https ou mailto valide.",
             "openAsText": "Ouvrir dans l'éditeur de texte",
@@ -831,6 +841,7 @@
             "sibling": "Thema auf gleicher Ebene hinzufügen (Eingabe)"
         },
         "props": {
+            "removeImage": "Bild entfernen",
             "title": "Eigenschaften",
             "close": "Schließen",
             "empty": "Wählen Sie ein Thema aus, um seine Eigenschaften hier zu bearbeiten.",
@@ -864,6 +875,7 @@
         },
         "statusbar": "Tab: Unterthema / Eingabe: gleiche Ebene / Strg+Eingabe: übergeordnet / Hintergrund ziehen: Bereich wählen / Strg/Cmd+ziehen: Auswahl ergänzen / Mittelklick+ziehen: verschieben / Hintergrund doppelklicken: freies Thema / F2, Leertaste: bearbeiten / Entf: löschen / Strg+Mausrad: Zoom",
         "errors": {
+            "imagePasteFailed": "Bild konnte nicht eingefügt werden. Kopieren Sie ein unterstütztes Bild (max. 20 MB).",
             "cannotLoad": "Diese Datei kann nicht als Mindmap geöffnet werden.",
             "invalidLink": "Geben Sie eine gültige http-, https- oder mailto-URL ein.",
             "openAsText": "Im Texteditor öffnen",
@@ -980,6 +992,7 @@
             "sibling": "Agregar un tema del mismo nivel (Entrar)"
         },
         "props": {
+            "removeImage": "Eliminar imagen",
             "title": "Propiedades",
             "close": "Cerrar",
             "empty": "Seleccione un tema para editar sus propiedades aquí.",
@@ -1013,6 +1026,7 @@
         },
         "statusbar": "Tab: subtema / Entrar: mismo nivel / Ctrl+Entrar: tema principal / Arrastrar el fondo: seleccionar área / Ctrl/Cmd+arrastrar: añadir selección / Clic central+arrastrar: mover / Doble clic en el fondo: tema flotante / F2, Espacio: editar / Supr: eliminar / Ctrl+rueda: zoom",
         "errors": {
+            "imagePasteFailed": "No se pudo pegar la imagen. Copie una imagen compatible (20 MB como máximo).",
             "cannotLoad": "No se puede abrir este archivo como mapa mental.",
             "invalidLink": "Introduzca una URL http, https o mailto válida.",
             "openAsText": "Abrir en el editor de texto",
