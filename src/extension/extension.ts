@@ -13,7 +13,8 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { DRAWIO_SVG_EXTENSION } from '../shared/drawio';
 import { format, getMessages, resolveLanguage, type Messages, type SupportedLanguage } from '../shared/messages';
-import { createDefaultDoc, isSafeLink, normalizeLineEndings, serializeDoc } from '../shared/model';
+import { createDefaultDoc, isSafeLink, normalizeDoc, normalizeLineEndings, serializeDoc } from '../shared/model';
+import { exportMarkdown } from '../shared/markdown';
 import type { HostToWebviewMessage } from '../shared/protocol';
 
 /** Custom Editor の viewType。package.json の contributes.customEditors と一致させる。 */
@@ -231,6 +232,15 @@ class MindmapEditorProvider implements vscode.CustomTextEditorProvider {
                     case 'export':
                         await this.exportFile(document, msg);
                         break;
+                    case 'exportMarkdown':
+                        // 先行する Webview の編集を適用してから正本を読み取る。
+                        await queue;
+                        try {
+                            await this.exportMarkdownFile(document);
+                        } catch (err) {
+                            void vscode.window.showErrorMessage(format(messages().markdown.exportFailed, String(err)));
+                        }
+                        break;
                     case 'openAsText':
                         await vscode.commands.executeCommand('vscode.openWith', document.uri, 'default');
                         break;
@@ -339,6 +349,51 @@ class MindmapEditorProvider implements vscode.CustomTextEditorProvider {
             ? Buffer.from(msg.data, 'base64')
             : Buffer.from(msg.data, 'utf8');
         await vscode.workspace.fs.writeFile(target, bytes);
+        void vscode.window.showInformationMessage(format(m.host.exported, target.fsPath));
+    }
+
+    /**
+     * 正本から Markdown と画像を生成し、指定された .md の隣へ保存する。
+     * 既存 assets を上書きしないよう空いているフォルダ名を使う。
+     * @param document - 書き出すマインドマップ文書。
+     */
+    async exportMarkdownFile(document: vscode.TextDocument): Promise<void> {
+        const m = messages();
+        const doc = normalizeDoc(JSON.parse(document.getText()));
+        const base = path.posix.basename(document.uri.path, path.posix.extname(document.uri.path)) || 'mindmap';
+        const defaultUri = document.uri.scheme === 'untitled'
+            ? undefined : vscode.Uri.joinPath(document.uri, '..', base + '.md');
+        let target = await vscode.window.showSaveDialog({
+            defaultUri, filters: { Markdown: ['md'] }, saveLabel: m.host.exportLabel
+        });
+        if (!target) return;
+        if (!target.path.toLowerCase().endsWith('.md')) {
+            target = vscode.Uri.joinPath(target, '..', path.posix.basename(target.path) + '.md');
+            if (await this.exists(target)) {
+                const answer = await vscode.window.showWarningMessage(
+                    format(m.host.overwriteConfirm, path.posix.basename(target.path)), { modal: true }, m.host.overwrite);
+                if (answer !== m.host.overwrite) return;
+            }
+        }
+        const assetBase = path.posix.basename(target.path).replace(/\.md$/i, '') + '.assets';
+        let assetName = assetBase;
+        let directory = vscode.Uri.joinPath(target, '..', assetName);
+        const initial = exportMarkdown(doc, assetName, m);
+        let result = initial;
+        if (initial.images.length) {
+            let suffix = 2;
+            while (await this.exists(directory)) {
+                assetName = assetBase + '-' + suffix++;
+                directory = vscode.Uri.joinPath(target, '..', assetName);
+            }
+            if (assetName !== assetBase) result = exportMarkdown(doc, assetName, m);
+            await vscode.workspace.fs.createDirectory(directory);
+            // 画像の保存が成功した後に本文を書き込むことで、リンク切れの本文を作らない。
+            for (const image of result.images) {
+                await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(directory, image.filename), Buffer.from(image.data, 'base64'));
+            }
+        }
+        await vscode.workspace.fs.writeFile(target, Buffer.from(result.text, 'utf8'));
         void vscode.window.showInformationMessage(format(m.host.exported, target.fsPath));
     }
 
