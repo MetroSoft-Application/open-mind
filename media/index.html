@@ -79,13 +79,13 @@
             aria-controls="popover-export" aria-expanded="false" data-icon="exp" data-i18n-title="toolbar.export"><span
                 data-i18n="toolbar.export"></span></button>
         <button id="btn-properties" type="button" class="tb-btn tb-labeled" aria-controls="prop-panel"
-            aria-expanded="true" data-icon="panel" data-i18n-title="toolbar.propertiesTitle"><span
+            aria-expanded="false" data-icon="panel" data-i18n-title="toolbar.propertiesTitle"><span
                 data-i18n="toolbar.properties"></span></button>
     </div>
 
     <div id="main">
         <!-- 選択中トピックのプロパティグリッド。編集は最後に選択したトピック 1 つだけに適用する -->
-        <aside id="prop-panel">
+        <aside id="prop-panel" hidden>
             <div class="panel-header">
                 <span data-i18n="props.title"></span>
                 <button id="btn-properties-close" type="button" data-i18n="props.close"
