@@ -36,7 +36,7 @@ Drag a topic onto another to make it a child; drop near an edge to place it befo
 
 Use `Ctrl` or `Shift`+click, or drag across the canvas, to select multiple topics. Paste an indented outline or bullet list to create a branch. Edit topic text in the properties panel or press `F2`.
 
-Copy an image (including a screenshot), select a topic and press `Ctrl+V` to embed it below the topic text. Images are saved in the `.openmind` file, resized to at most 1024 pixels on the longest side and displayed proportionally. Pasting another image replaces it. Hover over the image and click the × in its upper-right corner to remove it, or use the properties panel.
+Copy an image (including a screenshot), select a topic and press `Ctrl+V` to embed it below the topic text. Images are saved in the `.openmind` file, resized to at most 1024 pixels on the longest side and displayed proportionally. Pasting another image replaces it. Hover over the image and drag its lower-right handle to resize it proportionally (up to 1024 map pixels on the longest side). Press `Esc` to cancel the drag. The displayed size is saved without changing the stored PNG. Click the × in the upper-right corner to remove the image, or use the properties panel.
 
 ## Add notes and connections
 
