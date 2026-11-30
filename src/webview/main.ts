@@ -273,6 +273,8 @@ interface NodePointer {
     mode: 'node';
     /** 押下したトピック ID。 */
     id: string;
+    /** 画像本体を押した場合、ドラッグしなければプレビューを開く。 */
+    previewImage?: boolean;
     /** 押下時の X 座標。 */
     startX: number;
     /** 押下時の Y 座標。 */
@@ -455,6 +457,10 @@ const noteText = $<HTMLTextAreaElement>('note-text');
 const noteTitle = $('note-title');
 /** スタイルのポップオーバー。 */
 const stylePopover = $('popover-style');
+/** 埋め込み画像を閲覧するためのモーダル。 */
+const imagePreview = $<HTMLDialogElement>('image-preview');
+const imagePreviewContent = $<HTMLImageElement>('image-preview-content');
+const imagePreviewClose = $<HTMLButtonElement>('image-preview-close');
 /** 読み込み失敗時のオーバーレイ。 */
 const errorOverlay = $('error-overlay');
 /** 読み込み失敗の理由。 */
@@ -1830,11 +1836,24 @@ function drawNode(parentEl: Element, info: NodeLayout, exportMode: boolean): SVG
         const imageX = info.x + (info.w - info.imageW) / 2;
         const imageY = info.y + ls.padY + info.textRowH + IMAGE_GAP;
         const imageGroup = svg('g', { class: exportMode ? null : 'topic-image' + (imageResize?.node === node ? ' resizing' : '') }, g);
-        svg('image', {
+        const imageEl = svg('image', {
             href: node.image.data, x: imageX, y: imageY,
-            width: info.imageW, height: info.imageH, 'pointer-events': exportMode ? 'none' : 'all'
+            width: info.imageW, height: info.imageH, 'pointer-events': exportMode ? 'none' : 'all',
+            class: exportMode ? null : 'topic-image-preview-target',
+            role: exportMode ? null : 'button', tabindex: exportMode ? null : 0,
+            'aria-label': exportMode ? null : M.props.previewImage
         }, imageGroup);
         if (!exportMode) {
+            imageEl.addEventListener('keydown', (event) => {
+                if (event.key !== 'Enter' && event.key !== ' ') return;
+                event.preventDefault();
+                event.stopPropagation();
+                if (imageResize || pointer) return;
+                if (annotationEditing && !commitAnnotationEdit()) return;
+                if (editing) commitEdit();
+                select(node.id);
+                openImagePreview(node.id);
+            });
             drawImageRemoveButton(imageGroup, info, imageX, imageY);
             drawImageResizeHandle(imageGroup, info, imageX, imageY);
         }
@@ -1895,6 +1914,32 @@ function drawNode(parentEl: Element, info: NodeLayout, exportMode: boolean): SVG
     }
     return g;
 }
+
+/**
+ * 画像の保存データをモーダルで表示する。トピック寸法・ズーム倍率・文書は変更しない。
+ * @param id - 画像を持つトピック ID。
+ */
+function openImagePreview(id: string): void {
+    const node = index.get(id)?.node;
+    if (!node?.image || imagePreview.open) return;
+    closePopovers();
+    imagePreviewContent.src = node.image.data;
+    imagePreviewContent.alt = node.text || M.props.previewImage;
+    imagePreview.showModal();
+    imagePreviewClose.focus();
+}
+
+imagePreviewClose.addEventListener('click', () => imagePreview.close());
+imagePreview.addEventListener('click', (event) => {
+    if (event.target === imagePreview) imagePreview.close();
+});
+// ネイティブ dialog の Esc による閉鎖もここで後処理し、キャンバスに操作を戻す。
+imagePreview.addEventListener('close', () => {
+    if (imagePreview.open) return;
+    imagePreviewContent.removeAttribute('src');
+    imagePreviewContent.alt = '';
+    canvasEl.focus();
+});
 
 /**
  * 画像にホバーしたときだけ現れる削除ボタンを画像の右上に置く。
@@ -3952,9 +3997,10 @@ svgEl.addEventListener('pointerdown',
                 toggleSelection(id);
                 return;
             }
+            const previewImage = !e.altKey && !!target.closest('.topic-image-preview-target');
             const now = Date.now();
-            // 直前に同じノードでクリック(ドラッグなし)が完了していればダブルクリックとみなす
-            if (lastNodeDown.id === id && now - lastNodeDown.time < DOUBLE_CLICK_MS &&
+            // 画像のクリックはテキスト編集のダブルクリック判定から外す。
+            if (!previewImage && lastNodeDown.id === id && now - lastNodeDown.time < DOUBLE_CLICK_MS &&
                 Math.hypot(e.clientX - lastNodeDown.x, e.clientY - lastNodeDown.y) < DRAG_THRESHOLD) {
                 lastNodeDown = { id: null, time: 0, x: 0, y: 0 };
                 select(id);
@@ -3967,7 +4013,7 @@ svgEl.addEventListener('pointerdown',
             if (target.closest('.note-icon')) {
                 openNotePanel();
             }
-            pointer = { mode: 'node', id, startX: e.clientX, startY: e.clientY, dragging: false, target: null, stay: false, pointerId: e.pointerId };
+            pointer = { mode: 'node', id, previewImage, startX: e.clientX, startY: e.clientY, dragging: false, target: null, stay: false, pointerId: e.pointerId };
             svgEl.setPointerCapture(e.pointerId);
             return;
         }
@@ -4127,6 +4173,11 @@ function endPointer(e: PointerEvent | null, cancelled: boolean): void {
         return;
     }
     if (!cancelled && p.mode === 'node' && !p.dragging && e) {
+        if (p.previewImage) {
+            lastNodeDown = { id: null, time: 0, x: 0, y: 0 };
+            if (Math.hypot(e.clientX - p.startX, e.clientY - p.startY) < DRAG_THRESHOLD) openImagePreview(p.id);
+            return;
+        }
         // クリック完了を記録 (ダブルクリック判定用)
         lastNodeDown = { id: p.id, time: Date.now(), x: e.clientX, y: e.clientY };
     }
@@ -4400,7 +4451,7 @@ document.addEventListener('visibilitychange', () => {
  * @returns 扱う場合は true。
  */
 function clipboardAllowed(e: ClipboardEvent): boolean {
-    return !!(doc && !editing && !isTextInput(e.target) && selectedId);
+    return !!(doc && !editing && !imagePreview.open && !isTextInput(e.target) && selectedId);
 }
 
 /**
@@ -5593,6 +5644,7 @@ function loadText(rawText: string): void {
         return;
     }
     if (imageResize) finishImageResize(true);
+    if (imagePreview.open) imagePreview.close();
     if (!text.trim()) {
         // 空ファイルは既定の内容で初期化する
         doc = createDefaultDoc({ central: M.topics.central, main: (n) => format(M.topics.mainNumbered, n) });
