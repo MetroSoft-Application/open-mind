@@ -23,6 +23,8 @@ import {
     type TopicImage,
     MAX_TOPIC_IMAGE_SIZE,
     isTopicImage,
+    topicImageDisplayDimensions,
+    resizedTopicImageSize,
     MindmapFormatError,
     cloneWithNewIds,
     collectTopicIdsWithDescendants,
@@ -343,9 +345,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const FONT_FAMILY = "'Segoe UI', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', 'Yu Gothic UI', Meiryo, sans-serif";
 /** トピックのテキストを折り返す幅（px）。 */
 const MAX_TEXT_WIDTH = 280;
-/** トピック内の画像の最大表示幅・高さと文字との間隔（px）。 */
-const IMAGE_DISPLAY_WIDTH = 280;
-const IMAGE_DISPLAY_HEIGHT = 200;
+/** トピック内の画像と文字との間隔（px）。 */
 const IMAGE_GAP = 6;
 /** 文字サイズに対する行の高さの比率。 */
 const LINE_HEIGHT_RATIO = 1.35;
@@ -531,6 +531,22 @@ if (savedState.view) {
     firstRender = false;
 }
 
+/** 画像リサイズのプレビュー。ポインターを離すまで文書は変更しない。 */
+let imageResize: {
+    node: Topic;
+    image: TopicImage;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    width: number;
+    height: number;
+    scale: number;
+    tx: number;
+    ty: number;
+    anchorX: number;
+    anchorY: number;
+    size?: number;
+} | null = null;
 /** ドラッグ・パンの状態。 */
 let pointer: PanPointer | NodePointer | MarqueePointer | null = null;
 /** 範囲選択時に更新する SVG 矩形。ノードの選択表示はドラッグ中に再描画しない。 */
@@ -950,9 +966,10 @@ function measureNode(node: Topic, parentInfo: NodeLayout | null, depth: number, 
     const noteW = node.note ? NOTE_ICON_SIZE + 4 : 0;
     const contentW = textW + noteW;
     const textRowH = Math.max(textH, node.note ? NOTE_ICON_SIZE : 0);
-    const imageScale = node.image ? Math.min(1, IMAGE_DISPLAY_WIDTH / node.image.width, IMAGE_DISPLAY_HEIGHT / node.image.height) : 0;
-    const imageW = node.image ? node.image.width * imageScale : 0;
-    const imageH = node.image ? node.image.height * imageScale : 0;
+    const previewSize = imageResize?.node === node && imageResize.image === node.image ? imageResize.size : undefined;
+    const dimensions = node.image ? topicImageDisplayDimensions(node.image, previewSize) : { width: 0, height: 0 };
+    const imageW = dimensions.width;
+    const imageH = dimensions.height;
     const contentH = textRowH + (imageH ? IMAGE_GAP + imageH : 0);
     return {
         node,
@@ -1812,13 +1829,14 @@ function drawNode(parentEl: Element, info: NodeLayout, exportMode: boolean): SVG
     if (node.image && info.imageH) {
         const imageX = info.x + (info.w - info.imageW) / 2;
         const imageY = info.y + ls.padY + info.textRowH + IMAGE_GAP;
-        const imageGroup = svg('g', { class: exportMode ? null : 'topic-image' }, g);
+        const imageGroup = svg('g', { class: exportMode ? null : 'topic-image' + (imageResize?.node === node ? ' resizing' : '') }, g);
         svg('image', {
             href: node.image.data, x: imageX, y: imageY,
             width: info.imageW, height: info.imageH, 'pointer-events': exportMode ? 'none' : 'all'
         }, imageGroup);
         if (!exportMode) {
             drawImageRemoveButton(imageGroup, info, imageX, imageY);
+            drawImageResizeHandle(imageGroup, info, imageX, imageY);
         }
     }
     if (node.label) {
@@ -1925,6 +1943,107 @@ function drawImageRemoveButton(parent: SVGGElement, info: NodeLayout, imageX: nu
             remove();
         }
     });
+}
+
+/**
+ * 画像の右下にリサイズハンドルを置く。削除ボタンと同じホバー範囲で表示する。
+ * @param parent - 画像のグループ。
+ * @param info - 画像を持つトピックの配置情報。
+ * @param imageX - 画像の左端。
+ * @param imageY - 画像の上端。
+ */
+function drawImageResizeHandle(parent: SVGGElement, info: NodeLayout, imageX: number, imageY: number): void {
+    const x = imageX + info.imageW;
+    const y = imageY + info.imageH;
+    const handle = svg('g', { class: 'topic-image-resize', role: 'button', tabindex: 0,
+        'aria-label': M.props.resizeImage }, parent);
+    svg('title', null, handle).textContent = M.props.resizeImage;
+    svg('rect', { x: x - 8, y: y - 8, width: 12, height: 12, rx: 2, class: 'topic-image-resize-bg' }, handle);
+    svg('path', { d: `M ${x - 5} ${y + 1} L ${x + 1} ${y - 5} M ${x - 1} ${y + 1} L ${x + 1} ${y - 1}`,
+        class: 'topic-image-resize-mark', fill: 'none', 'pointer-events': 'none' }, handle);
+    handle.addEventListener('pointerdown', (event) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (pointer || imageResize || !info.node.image) return;
+        if (annotationEditing && !commitAnnotationEdit()) return;
+        if (editing) commitEdit();
+        flushProps();
+        flushNote();
+        const current = layout.get(info.node.id);
+        if (!current || !current.node.image) return;
+        if (relationshipSourceId) setRelationshipSource(null);
+        select(current.node.id);
+        canvasEl.focus();
+        lastNodeDown = { id: null, time: 0, x: 0, y: 0 };
+        imageResize = {
+            node: current.node, image: current.node.image, pointerId: event.pointerId,
+            startX: event.clientX, startY: event.clientY, width: current.imageW, height: current.imageH,
+            scale: view.scale, tx: view.tx, ty: view.ty,
+            anchorX: current.x + (current.w - current.imageW) / 2,
+            anchorY: current.y + current.ls.padY + current.textRowH + IMAGE_GAP
+        };
+        svgEl.setPointerCapture(event.pointerId);
+        canvasEl.classList.add('resizing-image');
+        updateSelectionVisual();
+    });
+    handle.addEventListener('keydown', (event) => {
+        if (!['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'].includes(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const current = layout.get(info.node.id);
+        if (!current?.node.image) return;
+        const sign = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1;
+        const step = event.shiftKey ? 32 : 8;
+        const longest = Math.max(current.imageW, current.imageH);
+        const size = resizedTopicImageSize(current.imageW, current.imageH,
+            sign * step * current.imageW / longest, sign * step * current.imageH / longest);
+        current.node.image.displaySize = size;
+        commit();
+        nodesLayer.querySelector<SVGGElement>('.node[data-id="' + CSS.escape(info.node.id) + '"] .topic-image-resize')?.focus();
+    });
+}
+
+/**
+ * ドラッグ中の表示寸法で再配置し、画像左上が画面上で動かないようにパン位置を補正する。
+ * @param event - キャプチャ中のポインターイベント。
+ */
+function updateImageResize(event: PointerEvent): void {
+    const state = imageResize;
+    if (!state || state.pointerId !== event.pointerId) return;
+    const dx = (event.clientX - state.startX) / state.scale;
+    const dy = (event.clientY - state.startY) / state.scale;
+    if (state.size === undefined && Math.hypot(event.clientX - state.startX, event.clientY - state.startY) < 3) return;
+    const size = resizedTopicImageSize(state.width, state.height, dx, dy);
+    if (state.size === size) return;
+    state.size = size;
+    render();
+    const info = layout.get(state.node.id);
+    if (!info) return;
+    view.tx = state.tx + (state.anchorX - (info.x + (info.w - info.imageW) / 2)) * state.scale;
+    view.ty = state.ty + (state.anchorY - (info.y + info.ls.padY + info.textRowH + IMAGE_GAP)) * state.scale;
+    applyTransform();
+}
+
+/**
+ * リサイズを確定するか取り消す。確定時だけ表示寸法を保存し、Undo の単位をドラッグ一回にする。
+ * @param cancelled - Esc・ポインターキャンセルなどで取り消す場合は true。
+ */
+function finishImageResize(cancelled: boolean): void {
+    const state = imageResize;
+    if (!state) return;
+    imageResize = null;
+    canvasEl.classList.remove('resizing-image');
+    if (svgEl.hasPointerCapture(state.pointerId)) svgEl.releasePointerCapture(state.pointerId);
+    const target = index.get(state.node.id)?.node;
+    if (!cancelled && target === state.node && target.image === state.image && state.size !== undefined) {
+        state.image.displaySize = state.size;
+        commit();
+    } else {
+        view.tx = state.tx;
+        view.ty = state.ty;
+        render();
+    }
 }
 
 /**
@@ -2074,7 +2193,7 @@ function updateSelectionVisual(): void {
  * @returns 表示する場合は true。
  */
 function addButtonsVisible(): boolean {
-    return !editing && !addButtonsHidden && !(pointer && pointer.mode === 'node' && pointer.dragging);
+    return !editing && !imageResize && !addButtonsHidden && !(pointer && pointer.mode === 'node' && pointer.dragging);
 }
 
 /**
@@ -3767,7 +3886,7 @@ svgEl.addEventListener('pointerdown',
      * @param e - ポインタイベント。
      */
     (e) => {
-        if (e.button !== 0 && e.button !== 1) {
+        if (imageResize || (e.button !== 0 && e.button !== 1)) {
             return;
         }
         closePopovers();
@@ -3907,6 +4026,10 @@ svgEl.addEventListener('pointermove',
      * @param e - ポインタイベント。
     */
     (e) => {
+        if (imageResize) {
+            updateImageResize(e);
+            return;
+        }
         if (relationshipSourceId) {
             const hoveredNode = (e.target as Element).closest<SVGGElement>('.node[data-id]');
             updateRelationshipPreview(e.clientX, e.clientY, hoveredNode?.getAttribute('data-id') || null);
@@ -4037,8 +4160,19 @@ function drawMarquee(p: MarqueePointer): void {
     marqueeRect.setAttribute('height', String(Math.abs(p.end.y - p.start.y)));
 }
 
-svgEl.addEventListener('pointerup', (e) => endPointer(e, false));
-svgEl.addEventListener('pointercancel', (e) => endPointer(e, true));
+svgEl.addEventListener('pointerup', (e) => {
+    if (imageResize?.pointerId === e.pointerId) {
+        updateImageResize(e);
+        finishImageResize(false);
+    } else endPointer(e, false);
+});
+svgEl.addEventListener('pointercancel', (e) => {
+    if (imageResize?.pointerId === e.pointerId) finishImageResize(true);
+    else endPointer(e, true);
+});
+svgEl.addEventListener('lostpointercapture', (e) => {
+    if (imageResize?.pointerId === e.pointerId) finishImageResize(true);
+});
 
 canvasEl.addEventListener('wheel',
     /**
@@ -4048,6 +4182,7 @@ canvasEl.addEventListener('wheel',
      */
     (e) => {
         e.preventDefault();
+        if (imageResize) return;
         if (e.ctrlKey || e.metaKey) {
             const c = canvasSize();
             const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? c.h : 1);
@@ -4090,6 +4225,10 @@ function handleCanvasKey(e: KeyboardEvent): boolean {
     }
     const mod = e.ctrlKey || e.metaKey;
     const key = e.key;
+    if (imageResize) {
+        if (key === 'Escape') finishImageResize(true);
+        return true;
+    }
     if (mod && !e.altKey && (key === 'f' || key === 'F')) {
         searchInput.focus();
         searchInput.select();
@@ -4239,6 +4378,7 @@ function handleCanvasKey(e: KeyboardEvent): boolean {
 
 // webview 外 (タブの閉じるボタン、他のエディタ等) へフォーカスが移る際に入力途中の内容を反映する
 window.addEventListener('blur', () => {
+    if (imageResize) finishImageResize(true);
     syncEditDraft();
     flushNote();
     flushProps();
@@ -5452,6 +5592,7 @@ function loadText(rawText: string): void {
     if (text === lastText) {
         return;
     }
+    if (imageResize) finishImageResize(true);
     if (!text.trim()) {
         // 空ファイルは既定の内容で初期化する
         doc = createDefaultDoc({ central: M.topics.central, main: (n) => format(M.topics.mainNumbered, n) });
