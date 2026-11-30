@@ -1924,6 +1924,7 @@ function openImagePreview(id: string): void {
     if (!node?.image || imagePreview.open) return;
     closePopovers();
     imagePreviewContent.src = node.image.data;
+    imagePreviewContent.style.setProperty('--image-preview-ratio', String(node.image.width / node.image.height));
     imagePreviewContent.alt = node.text || M.props.previewImage;
     imagePreview.showModal();
     imagePreviewClose.focus();
@@ -1933,7 +1934,14 @@ imagePreviewClose.addEventListener('click', () => imagePreview.close());
 imagePreview.addEventListener('click', (event) => {
     if (event.target === imagePreview) imagePreview.close();
 });
-// ネイティブ dialog の Esc による閉鎖もここで後処理し、キャンバスに操作を戻す。
+imagePreview.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        imagePreview.close();
+    }
+});
+// ネイティブ dialog の閉鎖時に後処理し、キャンバスに操作を戻す。
 imagePreview.addEventListener('close', () => {
     if (imagePreview.open) return;
     imagePreviewContent.removeAttribute('src');
