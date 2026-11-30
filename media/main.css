@@ -364,6 +364,39 @@ select {
     cursor: pointer;
 }
 
+/* 画像の上にポインターがあるときだけ右上の削除ボタンを表示する。
+   フォーカス時も表示してキーボードからの削除を可能にする。 */
+.topic-image-remove {
+    opacity: 0;
+    pointer-events: none;
+    cursor: pointer;
+    outline: none;
+}
+
+.topic-image:hover .topic-image-remove,
+.topic-image-remove:focus-visible {
+    opacity: 1;
+    pointer-events: all;
+}
+
+.topic-image-remove-bg {
+    fill: var(--vscode-editorWidget-background, #333333);
+    stroke: var(--vscode-editorWidget-border, #808080);
+    stroke-width: 1;
+}
+
+.topic-image-remove-mark {
+    stroke: var(--vscode-editorWidget-foreground, #ffffff);
+    stroke-width: 1.8;
+    stroke-linecap: round;
+}
+
+.topic-image-remove:hover .topic-image-remove-bg,
+.topic-image-remove:focus-visible .topic-image-remove-bg {
+    fill: var(--vscode-inputValidation-errorBackground, #be1100);
+    stroke: var(--vscode-focusBorder, #0078d4);
+}
+
 .toggle {
     cursor: pointer;
 }
