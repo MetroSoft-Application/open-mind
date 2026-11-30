@@ -1810,11 +1810,16 @@ function drawNode(parentEl: Element, info: NodeLayout, exportMode: boolean): SVG
         ly += info.lineH;
     }
     if (node.image && info.imageH) {
+        const imageX = info.x + (info.w - info.imageW) / 2;
+        const imageY = info.y + ls.padY + info.textRowH + IMAGE_GAP;
+        const imageGroup = svg('g', { class: exportMode ? null : 'topic-image' }, g);
         svg('image', {
-            href: node.image.data, x: info.x + (info.w - info.imageW) / 2,
-            y: info.y + ls.padY + info.textRowH + IMAGE_GAP,
-            width: info.imageW, height: info.imageH, 'pointer-events': 'none'
-        }, g);
+            href: node.image.data, x: imageX, y: imageY,
+            width: info.imageW, height: info.imageH, 'pointer-events': exportMode ? 'none' : 'all'
+        }, imageGroup);
+        if (!exportMode) {
+            drawImageRemoveButton(imageGroup, info, imageX, imageY);
+        }
     }
     if (node.label) {
         drawTopicLabel(g, info, !exportMode);
@@ -1871,6 +1876,55 @@ function drawNode(parentEl: Element, info: NodeLayout, exportMode: boolean): SVG
         }
     }
     return g;
+}
+
+/**
+ * 画像にホバーしたときだけ現れる削除ボタンを画像の右上に置く。
+ * ボタン自体への移動でも表示を保ち、キーボードでフォーカスした場合にも操作できる。
+ * @param parent - 画像と削除ボタンを含むグループ。
+ * @param info - 画像を持つトピックの配置情報。
+ * @param imageX - 画像の左端。
+ * @param imageY - 画像の上端。
+ */
+function drawImageRemoveButton(parent: SVGGElement, info: NodeLayout, imageX: number, imageY: number): void {
+    const radius = 9;
+    const x = imageX + info.imageW - Math.min(radius, info.imageW / 2);
+    const y = imageY + Math.min(radius, info.imageH / 2);
+    const button = svg('g', {
+        class: 'topic-image-remove', role: 'button', tabindex: 0,
+        'aria-label': M.props.removeImage
+    }, parent);
+    svg('title', null, button).textContent = M.props.removeImage;
+    svg('circle', { cx: x, cy: y, r: radius, class: 'topic-image-remove-bg' }, button);
+    svg('path', {
+        d: `M ${x - 3.5} ${y - 3.5} L ${x + 3.5} ${y + 3.5} M ${x + 3.5} ${y - 3.5} L ${x - 3.5} ${y + 3.5}`,
+        class: 'topic-image-remove-mark', fill: 'none', 'pointer-events': 'none'
+    }, button);
+    // 画像の削除操作をトピック選択・ドラッグ・ダブルクリック編集へ伝えない。
+    button.addEventListener('pointerdown', (event) => {
+        if (event.button === 0) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    });
+    const remove = (): void => {
+        if (annotationEditing && !commitAnnotationEdit()) return;
+        if (editing) commitEdit();
+        removeTopicImage(info.node.id);
+        canvasEl.focus();
+    };
+    button.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        remove();
+    });
+    button.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            event.stopPropagation();
+            remove();
+        }
+    });
 }
 
 /**
@@ -5134,12 +5188,19 @@ propCollapsed.addEventListener('change', () => {
         toggleCollapse(target.node.id);
     }
 });
+/**
+ * 指定トピックから画像だけを削除して文書へ反映する。
+ * @param id - 画像を削除するトピック ID。
+ */
+function removeTopicImage(id: string): void {
+    const target = index.get(id);
+    if (!target?.node.image) return;
+    delete target.node.image;
+    commit();
+}
 onClick('prop-image-remove', () => {
     const target = propTarget();
-    if (target?.node.image) {
-        delete target.node.image;
-        commit();
-    }
+    if (target) removeTopicImage(target.node.id);
 });
 propX.addEventListener('change', setPropPosition);
 propY.addEventListener('change', setPropPosition);
