@@ -20,6 +20,8 @@ import {
     type ThemeId,
     type Topic,
     type TopicStyle,
+    type TopicImage,
+    MAX_TOPIC_IMAGE_SIZE,
     MindmapFormatError,
     cloneWithNewIds,
     collectTopicIdsWithDescendants,
@@ -133,6 +135,11 @@ interface NodeLayout {
     textH: number;
     /** テキストとメモアイコンを並べた幅（px）。 */
     contentW: number;
+    /** 画像の表示幅と高さ（画像なしは 0）。 */
+    imageW: number;
+    imageH: number;
+    /** テキストとメモアイコンの高さ（px）。 */
+    textRowH: number;
     /** トピックの幅（px）。 */
     w: number;
     /** トピックの高さ（px）。 */
@@ -335,6 +342,10 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const FONT_FAMILY = "'Segoe UI', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', 'Yu Gothic UI', Meiryo, sans-serif";
 /** トピックのテキストを折り返す幅（px）。 */
 const MAX_TEXT_WIDTH = 280;
+/** トピック内の画像の最大表示幅・高さと文字との間隔（px）。 */
+const IMAGE_DISPLAY_WIDTH = 280;
+const IMAGE_DISPLAY_HEIGHT = 200;
+const IMAGE_GAP = 6;
 /** 文字サイズに対する行の高さの比率。 */
 const LINE_HEIGHT_RATIO = 1.35;
 /** トピックの最小幅（px）。 */
@@ -937,7 +948,11 @@ function measureNode(node: Topic, parentInfo: NodeLayout | null, depth: number, 
     const textH = lines.length * lineH;
     const noteW = node.note ? NOTE_ICON_SIZE + 4 : 0;
     const contentW = textW + noteW;
-    const contentH = Math.max(textH, node.note ? NOTE_ICON_SIZE : 0);
+    const textRowH = Math.max(textH, node.note ? NOTE_ICON_SIZE : 0);
+    const imageScale = node.image ? Math.min(1, IMAGE_DISPLAY_WIDTH / node.image.width, IMAGE_DISPLAY_HEIGHT / node.image.height) : 0;
+    const imageW = node.image ? node.image.width * imageScale : 0;
+    const imageH = node.image ? node.image.height * imageScale : 0;
+    const contentH = textRowH + (imageH ? IMAGE_GAP + imageH : 0);
     return {
         node,
         parentInfo,
@@ -951,7 +966,10 @@ function measureNode(node: Topic, parentInfo: NodeLayout | null, depth: number, 
         textW,
         textH,
         contentW,
-        w: Math.max(MIN_NODE_WIDTH, Math.ceil(contentW + ls.padX * 2)),
+        imageW,
+        imageH,
+        textRowH,
+        w: Math.max(MIN_NODE_WIDTH, Math.ceil(Math.max(contentW, imageW) + ls.padX * 2)),
         h: Math.ceil(contentH + ls.padY * 2),
         x: 0,
         y: 0,
@@ -1777,7 +1795,7 @@ function drawNode(parentEl: Element, info: NodeLayout, exportMode: boolean): SVG
     }
 
     let cx = info.x + ls.padX + Math.max(0, (info.w - ls.padX * 2 - info.contentW) / 2);
-    const midY = info.y + info.h / 2;
+    const midY = info.y + ls.padY + info.textRowH / 2;
     const text = svg('text', {
         fill: c.text,
         'font-size': ls.fontSize,
@@ -1789,6 +1807,13 @@ function drawNode(parentEl: Element, info: NodeLayout, exportMode: boolean): SVG
         const ts = svg('tspan', { x: cx, y: ly, 'dominant-baseline': 'central' }, text);
         ts.textContent = line;
         ly += info.lineH;
+    }
+    if (node.image && info.imageH) {
+        svg('image', {
+            href: node.image.data, x: info.x + (info.w - info.imageW) / 2,
+            y: info.y + ls.padY + info.textRowH + IMAGE_GAP,
+            width: info.imageW, height: info.imageH, 'pointer-events': 'none'
+        }, g);
     }
     if (node.label) {
         drawTopicLabel(g, info, !exportMode);
@@ -3394,7 +3419,8 @@ function positionEditor(): void {
     editorEl.style.top = view.ty + info.y * s + 'px';
     editorEl.style.width = width + 'px';
     editorEl.style.height = 'auto';
-    editorEl.style.height = Math.max(info.h * s, editorEl.scrollHeight) + 'px';
+    const textHeight = info.imageH ? info.textRowH + ls.padY * 2 : info.h;
+    editorEl.style.height = Math.max(textHeight * s, editorEl.scrollHeight) + 'px';
 }
 
 /**
@@ -4237,6 +4263,41 @@ document.addEventListener('cut',
         deleteTopics(entries);
     });
 
+/**
+ * クリップボードの画像を PNG に変換して貼り付け時のトピックに保存する。
+ * @param file - クリップボードのラスター画像。
+ * @param target - 貼り付け開始時に選択していたトピック。
+ */
+async function pasteTopicImage(file: File, target: Topic): Promise<void> {
+    const currentDoc = doc;
+    try {
+        if (file.size > 20 * 1024 * 1024 || !/^image\/(png|jpeg|webp|gif|bmp)$/.test(file.type)) {
+            throw new Error('Unsupported image');
+        }
+        const bitmap = await createImageBitmap(file);
+        let image: TopicImage;
+        try {
+            const ratio = Math.min(1, MAX_TOPIC_IMAGE_SIZE / bitmap.width, MAX_TOPIC_IMAGE_SIZE / bitmap.height);
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(bitmap.width * ratio));
+            canvas.height = Math.max(1, Math.round(bitmap.height * ratio));
+            const context = canvas.getContext('2d');
+            if (!context) throw new Error('Canvas unavailable');
+            context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+            image = { data: canvas.toDataURL('image/png'), width: canvas.width, height: canvas.height };
+        } finally {
+            bitmap.close();
+        }
+        // 読み込み中に対象が削除・再読み込みされた場合は別トピックへ貼り付けない。
+        if (doc !== currentDoc || index.get(target.id)?.node !== target) return;
+        target.image = image;
+        commit();
+        if (selectedId === target.id) ensureVisible(target.id);
+    } catch {
+        vscode.postMessage({ type: 'error', message: M.errors.imagePasteFailed });
+    }
+}
+
 document.addEventListener('paste',
     /**
      * 主選択の子として貼り付け、貼り付けた最初のトピックを選択する。
@@ -4247,9 +4308,20 @@ document.addEventListener('paste',
         if (!clipboardAllowed(e)) {
             return;
         }
-        const text = e.clipboardData!.getData('text/plain');
+        const data = e.clipboardData;
+        const target = selected();
+        if (!data || !target) return;
+        const imageItem = Array.from(data.items).find((item) => item.kind === 'file' && item.type.startsWith('image/'));
+        const imageFile = imageItem?.getAsFile() || Array.from(data.files).find((file) => file.type.startsWith('image/'));
+        if (imageItem || imageFile) {
+            e.preventDefault();
+            if (imageFile) void pasteTopicImage(imageFile, target.node);
+            else vscode.postMessage({ type: 'error', message: M.errors.imagePasteFailed });
+            return;
+        }
+        const text = data.getData('text/plain');
         let nodes: Topic[];
-        if (clipboard && (text === clipboard.text || !text)) {
+        if (clipboard && text && text === clipboard.text) {
             nodes = clipboard.nodes.map(cloneWithNewIds);
             // フリートピックをコピーした場合も、貼り付け先は木の中なので位置は持たせない
             nodes.forEach((n) => delete n.position);
@@ -4844,7 +4916,7 @@ let propTimer: ReturnType<typeof setTimeout> | null = null;
 let propertiesVisible = savedState.propertiesVisible === true;
 /** パネル内で既知として扱い、「その他のプロパティ」に出さないトピックのキー。 */
 // 旧形式 markers は読み書き互換のため既知キーに含めるが、編集 UI には表示しない。
-const PROP_KNOWN_KEYS = ['id', 'text', 'label', 'link', 'position', 'markers', 'note', 'style', 'collapsed', 'children'];
+const PROP_KNOWN_KEYS = ['id', 'text', 'label', 'link', 'position', 'markers', 'note', 'image', 'style', 'collapsed', 'children'];
 
 /**
  * 表示位置とプロパティパネルの表示状態を保存する。Webview が再生成されたときに復元する。
@@ -4908,6 +4980,7 @@ function updatePropertyPanel(): void {
         return;
     }
     const n = sel.node;
+    $<HTMLButtonElement>('prop-image-remove').disabled = !n.image;
     const same = propText.dataset.id === n.id;
     $('prop-kind').textContent = kindLabel(sel);
     if (!same || document.activeElement !== propText) {
@@ -5059,6 +5132,13 @@ propCollapsed.addEventListener('change', () => {
         toggleCollapse(target.node.id);
     }
 });
+onClick('prop-image-remove', () => {
+    const target = propTarget();
+    if (target?.node.image) {
+        delete target.node.image;
+        commit();
+    }
+});
 propX.addEventListener('change', setPropPosition);
 propY.addEventListener('change', setPropPosition);
 onClick('btn-properties', () => {
@@ -5163,9 +5243,18 @@ function buildDrawioExport(): { model: string; svgText: string } {
             : `shape=partialRectangle;top=0;left=0;right=0;bottom=1;whiteSpace=wrap;html=0;align=center;verticalAlign=middle;`
             + `fillColor=none;strokeColor=${c.branch};strokeWidth=1.5;${font}`;
         vertices.push({
-            id, text: info.node.text, x: p.x, y: p.y, w: info.w, h: info.h, style,
+            id, text: info.node.text, x: p.x, y: p.y, w: info.w, h: info.h,
+            style: info.node.image ? style + `verticalAlign=top;spacingTop=${info.ls.padY};` : style,
             tooltip: info.node.note || undefined, link: info.node.link || undefined
         });
+        if (info.node.image && info.imageH) {
+            vertices.push({
+                id: 'image:' + info.node.id, parent: id, text: '',
+                x: (info.w - info.imageW) / 2, y: info.ls.padY + info.textRowH + IMAGE_GAP,
+                w: info.imageW, h: info.imageH,
+                style: 'shape=image;imageAspect=0;image=data:image/png,' + info.node.image.data.slice('data:image/png;base64,'.length) + ';'
+            });
+        }
         if (info.node.label) {
             const fs = topicLabelFontSize(info);
             const w = Math.ceil(topicLabelWidth(info)) + 8;
