@@ -4904,6 +4904,14 @@ onClick('btn-export-drawio', () => {
     setExportMenu(false);
     exportImage('drawio');
 });
+onClick('btn-export-markdown', () => {
+    setExportMenu(false);
+    if (!doc || !commitAnnotationEdit()) return;
+    if (editing) commitEdit();
+    flushNote();
+    flushProps();
+    vscode.postMessage({ type: 'exportMarkdown' });
+});
 for (const el of document.querySelectorAll<HTMLButtonElement>('#context-bar [data-proxy]')) {
     // 書式バーのメモ・ラベル・リンク・画像は、ツールバーの同じボタンと同じ処理にする
     el.addEventListener('click', () => $<HTMLButtonElement>(el.dataset.proxy!).click());
