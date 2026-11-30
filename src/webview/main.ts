@@ -51,7 +51,7 @@ import type { HostToWebviewMessage, WebviewToHostMessage } from '../shared/proto
 interface WebviewState {
     /** パン・ズームの状態。 */
     view?: ViewTransform;
-    /** 左のプロパティパネルを表示するか。未保存なら表示する。 */
+    /** 左のプロパティパネルを表示するか。未保存なら非表示にする。 */
     propertiesVisible?: boolean;
 }
 
@@ -4840,8 +4840,8 @@ const propX = $<HTMLInputElement>('prop-x');
 const propY = $<HTMLInputElement>('prop-y');
 /** テキスト・メモの反映のデバウンスタイマー。 */
 let propTimer: ReturnType<typeof setTimeout> | null = null;
-/** プロパティパネルを表示するか。保存済みの状態を復元し、未保存なら表示する。 */
-let propertiesVisible = savedState.propertiesVisible !== false;
+/** プロパティパネルを表示するか。保存済みの状態を復元し、未保存なら非表示にする。 */
+let propertiesVisible = savedState.propertiesVisible === true;
 /** パネル内で既知として扱い、「その他のプロパティ」に出さないトピックのキー。 */
 // 旧形式 markers は読み書き互換のため既知キーに含めるが、編集 UI には表示しない。
 const PROP_KNOWN_KEYS = ['id', 'text', 'label', 'link', 'position', 'markers', 'note', 'style', 'collapsed', 'children'];
@@ -5367,4 +5367,6 @@ window.addEventListener('resize', () => {
     positionContextBar();
 });
 
+// 初回描画の前に保存済みのパネル表示状態を反映する。
+updatePropertyPanel();
 vscode.postMessage({ type: 'ready' });
