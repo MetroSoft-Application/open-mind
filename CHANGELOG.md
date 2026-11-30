@@ -3,4 +3,7 @@
 ## 0.0.1
 
 - First release
-- Paste clipboard images directly into topics.
+
+## 0.0.2
+
+- Paste clipboard images or insert image files into topics.

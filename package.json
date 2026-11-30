@@ -2,7 +2,7 @@
   "name": "open-mind",
   "displayName": "Open-Mind",
   "description": "A mind map editor for VS Code with XMind-style keyboard shortcuts, multiple layouts and themes, notes, and PNG/SVG export.",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "publisher": "MetroSoft-Application",
   "icon": "resources/icon.png",
   "repository": {

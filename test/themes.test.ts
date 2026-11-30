@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { THEME_IDS } from '../src/shared/model';
-import { THEMES, colorContrastRatio, contrastText } from '../src/shared/themes';
+import { THEMES, colorContrastRatio, contrastText, mixColor } from '../src/shared/themes';
 
 describe('theme palettes', () => {
     it('全テーマの注釈色と選択色を背景から識別できる', () => {
@@ -46,5 +46,25 @@ describe('theme palettes', () => {
         expect(contrastText('#d4a40c')).toBe('#000000');
         expect(contrastText('#2d2f3a')).toBe('#ffffff');
         expect(contrastText(undefined)).toBe('#1a1a1a');
+    });
+});
+
+/** 子トピックの塗りを背景色へ近づけるときの混色を検証する（割合どおりに混ざり、範囲外の割合や不正な色で崩れない）。 */
+describe('mixColor', () => {
+    it('割合 0 と 1 でそれぞれ混合元と混合先を返す', () => {
+        expect(mixColor('#e5534b', '#fbfbfd', 0)).toBe('#e5534b');
+        expect(mixColor('#e5534b', '#fbfbfd', 1)).toBe('#fbfbfd');
+    });
+
+    it('中間の割合で成分ごとに線形に混ぜる', () => {
+        expect(mixColor('#000000', '#ffffff', 0.5)).toBe('#808080');
+        expect(mixColor('#5f7fd6', '#ffffff', 0.2)).toBe('#7f99de');
+    });
+
+    it('範囲外の割合を丸め、不正な色では混合元を返す', () => {
+        expect(mixColor('#000000', '#ffffff', 2)).toBe('#ffffff');
+        expect(mixColor('#000000', '#ffffff', -1)).toBe('#000000');
+        expect(mixColor('none', '#ffffff', 0.5)).toBe('none');
+        expect(mixColor('#123456', 'red', 0.5)).toBe('#123456');
     });
 });

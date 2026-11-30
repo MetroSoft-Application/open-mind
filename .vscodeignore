@@ -16,3 +16,4 @@ sample/**
 artifacts/**
 .npmrc
 resources/*.svg
+.claude/**

@@ -44,7 +44,7 @@ import {
     setCollapsedDeep,
     toOutline
 } from '../shared/model';
-import { THEMES, contrastText, type Theme } from '../shared/themes';
+import { THEMES, colorContrastRatio, contrastText, mixColor, type Theme } from '../shared/themes';
 import { boundaryOverhang, nestedInset, NO_OVERHANG, orgRowDrop, stackSiblings, subtreeOverhang, type Overhang } from './boundary-spacing';
 import { relationshipRouteGeometries, summaryBracketGeometry, type RelationshipRouteGeometry, type RelationshipTopic } from './annotation-geometry';
 import { format, getMessages, type Messages } from '../shared/messages';
@@ -346,7 +346,16 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 /** トピックと書き出し画像に使うフォント。日本語環境で字形がそろうよう OS ごとの候補を並べる。 */
 const FONT_FAMILY = "'Segoe UI', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', 'Yu Gothic UI', Meiryo, sans-serif";
 /** トピックのテキストを折り返す幅（px）。 */
-const MAX_TEXT_WIDTH = 280;
+const MAX_TEXT_WIDTH = 360;
+/** 深さ 2 のトピックの塗り色に残す枝の色（主トピックの色）の割合。残りは背景色を混ぜる。 */
+const SUB_FILL_KEEP_FIRST = 0.8;
+/**
+ * 深さ 3 以降で 1 段深くなるごとに、残す割合から差し引く量。
+ * 掛け算で減らすと深い段ほど差が縮んで見分けにくくなるため、どの段でも同じ量だけ薄くする。
+ */
+const SUB_FILL_KEEP_STEP = 0.2;
+/** 塗り色に残す割合の下限。これより深い段は同じ薄さとし、背景色と同化しないようにする。 */
+const SUB_FILL_KEEP_MIN = 0.1;
 /** トピック内の画像と文字との間隔（px）。 */
 const IMAGE_GAP = 6;
 /** 文字サイズに対する行の高さの比率。 */
@@ -1269,6 +1278,7 @@ function shapeOf(): NodeShape {
 
 /**
  * 描画色を決める。テーマの既定色に、トピックの個別スタイル（有効な色のみ）を上書きする。
+ * 深さ 2 以降の塗りは枝の色を深さに応じて背景色へ近づけた色とする。
  * @param info - 形状を設定済みの配置情報。
  * @param t - テーマ。
  * @returns 描画色。
@@ -1284,12 +1294,15 @@ function colorsOf(info: NodeLayout, t: Theme): NodeColors {
         text = t.rootText;
         stroke = 'none';
     } else if (info.depth === 1) {
-        fill = t.mainFill || branch;
-        text = t.mainFill ? t.mainText : contrastText(branch);
-        stroke = t.mainFill ? (t.branchColors ? branch : t.mainStroke) : 'none';
+        // 子以降の塗りは主トピックの色から段ごとに薄くするため、どのテーマでも主トピックは枝の色で濃く塗る
+        fill = branch;
+        text = contrastText(branch);
+        stroke = 'none';
     } else {
-        fill = info.shape === 'box' ? t.background : 'none';
-        text = t.subText;
+        // 枝の色を深さに応じた割合だけ残して背景色と混ぜ、深いほど薄い塗りになるようにする
+        const keep = Math.max(SUB_FILL_KEEP_FIRST - SUB_FILL_KEEP_STEP * (info.depth - 2), SUB_FILL_KEEP_MIN);
+        fill = info.shape === 'box' ? mixColor(branch, t.background, 1 - keep) : 'none';
+        text = fill === 'none' || colorContrastRatio(t.subText, fill) >= 4.5 ? t.subText : contrastText(fill);
         stroke = branch;
     }
     if (isValidColor(style.fill)) {
@@ -2008,12 +2021,16 @@ function drawImageRemoveButton(parent: SVGGElement, info: NodeLayout, imageX: nu
 function drawImageResizeHandle(parent: SVGGElement, info: NodeLayout, imageX: number, imageY: number): void {
     const x = imageX + info.imageW;
     const y = imageY + info.imageH;
-    const handle = svg('g', { class: 'topic-image-resize', role: 'button', tabindex: 0,
-        'aria-label': M.props.resizeImage }, parent);
+    const handle = svg('g', {
+        class: 'topic-image-resize', role: 'button', tabindex: 0,
+        'aria-label': M.props.resizeImage
+    }, parent);
     svg('title', null, handle).textContent = M.props.resizeImage;
     svg('rect', { x: x - 8, y: y - 8, width: 12, height: 12, rx: 2, class: 'topic-image-resize-bg' }, handle);
-    svg('path', { d: `M ${x - 5} ${y + 1} L ${x + 1} ${y - 5} M ${x - 1} ${y + 1} L ${x + 1} ${y - 1}`,
-        class: 'topic-image-resize-mark', fill: 'none', 'pointer-events': 'none' }, handle);
+    svg('path', {
+        d: `M ${x - 5} ${y + 1} L ${x + 1} ${y - 5} M ${x - 1} ${y + 1} L ${x + 1} ${y - 1}`,
+        class: 'topic-image-resize-mark', fill: 'none', 'pointer-events': 'none'
+    }, handle);
     handle.addEventListener('pointerdown', (event) => {
         if (event.button !== 0) return;
         event.preventDefault();
@@ -4521,8 +4538,9 @@ document.addEventListener('cut',
  * クリップボードの画像を PNG に変換して貼り付け時のトピックに保存する。
  * @param file - クリップボードのラスター画像。
  * @param target - 貼り付け開始時に選択していたトピック。
+ * @param failureMessage - 読み込めなかったときに表示する文言。既定は貼り付け用、ファイル選択からは挿入用を渡す。
  */
-async function pasteTopicImage(file: File, target: Topic): Promise<void> {
+async function pasteTopicImage(file: File, target: Topic, failureMessage: string = M.errors.imagePasteFailed): Promise<void> {
     const currentDoc = doc;
     try {
         if (file.size > 20 * 1024 * 1024 || !/^image\/(png|jpeg|webp|gif|bmp)$/.test(file.type)) {
@@ -4549,7 +4567,7 @@ async function pasteTopicImage(file: File, target: Topic): Promise<void> {
         commit();
         if (selectedId === target.id) ensureVisible(target.id);
     } catch {
-        vscode.postMessage({ type: 'error', message: M.errors.imagePasteFailed });
+        vscode.postMessage({ type: 'error', message: failureMessage });
     }
 }
 
@@ -4674,6 +4692,7 @@ const ICONS: Record<string, string> = {
     label: '<path d="M1.5 3.5h6.5l6 4.5-6 4.5H1.5z"/><circle cx="5" cy="8" r="1.1"/>',
     link: '<path d="M6.8 9.2a3 3 0 0 0 4.3 0l2-2a3 3 0 0 0-4.3-4.3l-.9.9"/><path d="M9.2 6.8a3 3 0 0 0-4.3 0l-2 2a3 3 0 0 0 4.3 4.3l.9-.9"/>',
     note: '<rect x="2.5" y="1.5" width="11" height="13" rx="1.5"/><path d="M5 5h6M5 8h6M5 11h3.5"/>',
+    image: '<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><circle cx="5.5" cy="6" r="1.2"/><path d="m2 12 4-4 3 3 2-2 3.5 3.5"/>',
     textColor: '<path d="M4 12 8 2.5 12 12M5.5 8.5h5"/>',
     search: '<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 4 4"/>',
     next: '<path d="m6 3.5 4.5 4.5L6 12.5"/>',
@@ -4819,12 +4838,12 @@ $('toolbar').addEventListener('wheel',
 /**
  * ツールバーが入りきらないときに文字のラベルを隠すボタンの順（先頭から隠す）。
  * 元に戻す・次へ・全体表示のようにアイコンの意味が広く知られているボタンと、選択中のトピックの横の書式バーからも
- * 同じ操作ができるメモ・ラベル・リンクを先に隠し、削除はその次とする。
+ * 同じ操作ができるメモ・画像・ラベル・リンクを先に隠し、削除はその次とする。
  * トピックの追加・注釈・エクスポート・プロパティのようにアイコンだけでは分かりにくいボタンのラベルは最後まで残す。
  * ここにないボタン（拡大・縮小）はもともとアイコンだけで表示する。
  */
 const TOOLBAR_LABEL_COLLAPSE_ORDER: readonly string[] = [
-    'btn-undo', 'btn-redo', 'btn-search-next', 'btn-fit', 'btn-note', 'btn-label', 'btn-link', 'btn-delete',
+    'btn-undo', 'btn-redo', 'btn-search-next', 'btn-fit', 'btn-note', 'btn-image', 'btn-label', 'btn-link', 'btn-delete',
     'btn-properties', 'btn-export', 'btn-add-floating', 'btn-add-parent', 'btn-relationship', 'btn-boundary',
     'btn-summary', 'btn-add-sibling', 'btn-add-child'
 ];
@@ -4886,7 +4905,7 @@ onClick('btn-export-drawio', () => {
     exportImage('drawio');
 });
 for (const el of document.querySelectorAll<HTMLButtonElement>('#context-bar [data-proxy]')) {
-    // 書式バーのメモ・ラベル・リンクは、ツールバーの同じボタンと同じ処理にする
+    // 書式バーのメモ・ラベル・リンク・画像は、ツールバーの同じボタンと同じ処理にする
     el.addEventListener('click', () => $<HTMLButtonElement>(el.dataset.proxy!).click());
 }
 $('ctx-color').addEventListener('click', (e) => togglePopover(stylePopover, e.currentTarget as HTMLElement, buildStylePopover));
@@ -4898,6 +4917,29 @@ onClick('btn-note', () => {
     }
 });
 onClick('btn-note-close', closeNotePanel);
+
+const imageFileInput = $<HTMLInputElement>('image-file');
+/**
+ * 画像ボタンを押したときの主選択。ファイル選択中に選択が変わっても、押したときのトピックへ挿入する。
+ * ファイル選択をキャンセルすると change が発生せず値が残るが、次にボタンを押したときに上書きするため挿入には使われない。
+ */
+let imageInsertTarget: Topic | null = null;
+onClick('btn-image', () => {
+    const sel = selected();
+    if (!sel) return;
+    imageInsertTarget = sel.node;
+    // 同じファイルを続けて選んでも change が発生するよう、前回の選択を消してから開く
+    imageFileInput.value = '';
+    imageFileInput.click();
+});
+imageFileInput.addEventListener('change', () => {
+    const file = imageFileInput.files?.[0];
+    const target = imageInsertTarget;
+    imageInsertTarget = null;
+    imageFileInput.value = '';
+    if (file && target) void pasteTopicImage(file, target, M.errors.imageInsertFailed);
+    canvasEl.focus();
+});
 onClick('btn-style', (e) => togglePopover(stylePopover, e.currentTarget as HTMLElement, buildStylePopover));
 onClick('btn-open-text', () => vscode.postMessage({ type: 'openAsText' }));
 
@@ -4932,6 +4974,7 @@ function updateToolbar(): void {
     relationshipButton.setAttribute('aria-pressed', String(relationshipSourceId !== null));
     $<HTMLButtonElement>('btn-label').disabled = !hasSel;
     $<HTMLButtonElement>('btn-link').disabled = !hasSel;
+    $<HTMLButtonElement>('btn-image').disabled = !hasSel;
     $('btn-note').classList.toggle('active', !notePanel.hidden);
     updatePropertyPanel();
     if (doc) {

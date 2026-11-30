@@ -48,6 +48,10 @@
             data-i18n-title="toolbar.link"><span data-i18n="toolbar.link"></span></button>
         <button id="btn-note" type="button" class="tb-btn tb-labeled" data-icon="note"
             data-i18n-title="toolbar.noteTitle"><span data-i18n="toolbar.note"></span></button>
+        <button id="btn-image" type="button" class="tb-btn tb-labeled" data-icon="image"
+            data-i18n-title="toolbar.imageTitle"><span data-i18n="toolbar.image"></span></button>
+        <!-- 画像ボタンで開くファイル選択。選んだ画像は貼り付けと同じ処理で選択中のトピックに埋め込む -->
+        <input id="image-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden>
         <span class="tb-sep" aria-hidden="true"></span>
         <label class="tb-select" data-i18n-title="toolbar.layout"><span data-icon="layout" aria-hidden="true"></span>
             <select id="sel-layout" data-i18n-label="toolbar.layout">
@@ -161,6 +165,8 @@
                     data-i18n-title="toolbar.label" data-i18n-label="toolbar.label"></button>
                 <button type="button" class="tb-btn" data-proxy="btn-link" data-icon="link"
                     data-i18n-title="toolbar.link" data-i18n-label="toolbar.link"></button>
+                <button type="button" class="tb-btn" data-proxy="btn-image" data-icon="image"
+                    data-i18n-title="toolbar.imageTitle" data-i18n-label="toolbar.image"></button>
             </div>
         </div>
         <aside id="note-panel" hidden>

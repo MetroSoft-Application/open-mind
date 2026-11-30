@@ -6,3 +6,4 @@ coverage/
 *.log
 artifacts/
 sample/
+.claude/skills/
