@@ -568,6 +568,8 @@ let pointer: PanPointer | NodePointer | MarqueePointer | null = null;
 let marqueeRect: SVGRectElement | null = null;
 /** 直前のクリック完了。 */
 let lastNodeDown: LastNodeDown = { id: null, time: 0, x: 0, y: 0 };
+/** 直前に Link マークで開いたトピックと時刻。ダブルクリックで同じリンクを二重に開かないために使う。 */
+let lastLinkOpen: { id: string | null; time: number } = { id: null, time: 0 };
 /** 直前に背景を押した時刻と位置。背景のダブルクリック（フリートピックの作成）の判定に使う。 */
 let lastBlankDown = { time: 0, x: 0, y: 0 };
 /** メモ反映のデバウンスタイマー。 */
@@ -3999,8 +4001,14 @@ svgEl.addEventListener('pointerdown',
             const kind = annotationEl.getAttribute('data-annotation-kind') as 'boundary' | 'summary' | 'relationship' | 'label' | 'link';
             const id = annotationEl.getAttribute('data-annotation-id');
             const entry = kind === 'link' ? index.get(id || '') : undefined;
-            if (kind === 'link' && e.altKey && entry?.node.link) {
-                vscode.postMessage({ type: 'openLink', url: entry.node.link });
+            // Link マークはクリックだけで開く。Link の編集はツールバーの Link から行う。
+            if (kind === 'link' && entry?.node.link) {
+                // ダブルクリックの 2 回目は無視し、ブラウザーを二重に開かない。
+                const now = Date.now();
+                if (lastLinkOpen.id !== id || now - lastLinkOpen.time >= DOUBLE_CLICK_MS) {
+                    vscode.postMessage({ type: 'openLink', url: entry.node.link });
+                }
+                lastLinkOpen = { id, time: now };
             } else if (id) {
                 editExistingAnnotation(kind, id, target, e.clientX);
             }
@@ -4077,7 +4085,7 @@ svgEl.addEventListener('pointerdown',
     });
 
 svgEl.addEventListener('keydown',
-    /** SVG 注釈のフォーカス操作は Enter / Space で表示位置のインライン編集を開始する。 */
+    /** SVG 注釈のフォーカス操作は Enter / Space で表示位置のインライン編集を開始し、Link マークではリンク先を開く。 */
     (e) => {
         if (e.key !== 'Enter' && e.key !== ' ') return;
         const target = (e.target as Element).closest('[data-annotation-kind]');
@@ -4087,6 +4095,11 @@ svgEl.addEventListener('keydown',
         if (!id) return;
         e.preventDefault();
         e.stopPropagation();
+        const link = kind === 'link' ? index.get(id)?.node.link : undefined;
+        if (link) {
+            vscode.postMessage({ type: 'openLink', url: link });
+            return;
+        }
         editExistingAnnotation(kind, id, target);
     });
 

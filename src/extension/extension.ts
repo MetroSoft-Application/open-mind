@@ -353,8 +353,8 @@ class MindmapEditorProvider implements vscode.CustomTextEditorProvider {
     }
 
     /**
-     * 正本から Markdown と画像を生成し、指定された .md の隣へ保存する。
-     * 既存 assets を上書きしないよう空いているフォルダ名を使う。
+     * 正本から Markdown と画像を生成し、Markdown を指定された .md へ、画像を同じフォルダーの assets/<文書名> へ保存する。
+     * 保存先フォルダーは再利用し、同名の画像は上書きする。
      * @param document - 書き出すマインドマップ文書。
      */
     async exportMarkdownFile(document: vscode.TextDocument): Promise<void> {
@@ -375,18 +375,11 @@ class MindmapEditorProvider implements vscode.CustomTextEditorProvider {
                 if (answer !== m.host.overwrite) return;
             }
         }
-        const assetBase = path.posix.basename(target.path).replace(/\.md$/i, '') + '.assets';
-        let assetName = assetBase;
-        let directory = vscode.Uri.joinPath(target, '..', assetName);
-        const initial = exportMarkdown(doc, assetName, m);
-        let result = initial;
-        if (initial.images.length) {
-            let suffix = 2;
-            while (await this.exists(directory)) {
-                assetName = assetBase + '-' + suffix++;
-                directory = vscode.Uri.joinPath(target, '..', assetName);
-            }
-            if (assetName !== assetBase) result = exportMarkdown(doc, assetName, m);
+        // 画像は Markdown Easy Visual Editor の既定（assets/${documentBasename}）と同じ場所に置き、再エクスポートでは上書きする。
+        const documentBasename = path.posix.basename(target.path, path.posix.extname(target.path));
+        const directory = vscode.Uri.joinPath(target, '..', 'assets', documentBasename);
+        const result = exportMarkdown(doc, 'assets/' + documentBasename, m);
+        if (result.images.length) {
             await vscode.workspace.fs.createDirectory(directory);
             // 画像の保存が成功した後に本文を書き込むことで、リンク切れの本文を作らない。
             for (const image of result.images) {

@@ -50,11 +50,11 @@ describe('Markdown export', () => {
                     link: 'https://example.com/a(b)', image: { ...image, displaySize: 100 } }
             ] }
         ] } });
-        const result = exportMarkdown(doc, '設計 (案).assets', m);
+        const result = exportMarkdown(doc, 'assets/設計 (案)', m);
         expect(result.images).toEqual([{ filename: 'n001.png', data: 'iVBORw0KGgo=' }]);
         expect(result.text).toContain('- [画面](https://example.com/a%28b%29) ' + '` 重要 `');
         expect(result.text).toContain('\n    補足\n\n    メモ1  \n    メモ2');
-        expect(result.text).toContain('    ![画面 補足](./%E8%A8%AD%E8%A8%88%20%28%E6%A1%88%29.assets/n001.png)');
+        expect(result.text).toContain('    ![画面 補足](./assets/%E8%A8%AD%E8%A8%88%20%28%E6%A1%88%29/n001.png)');
         expect(result.text).not.toContain('displaySize');
         expect(result.text).not.toContain('<img');
     });

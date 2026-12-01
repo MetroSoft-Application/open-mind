@@ -45,7 +45,7 @@ function labelSpan(label: string): string {
  * 注釈は共通祖先の子の後に置き、独立した木や主トピックをまたぐ場合は末尾に集約する。
  * 参照先だけに HTML アンカーを付け、折りたたみ状態に関係なくすべての子を出力する。
  * @param doc - 正規化済みのマインドマップ。
- * @param assetDirectory - Markdown の隣に作成する画像ディレクトリ名。
+ * @param assetDirectory - Markdown のフォルダーを基準とする画像ディレクトリの `/` 区切り相対パス（例: `assets/設計`）。
  * @param messages - 注釈・空トピック等の表示言語。
  * @returns Markdown 本文と PNG 画像の書き込み一覧。
  */
@@ -78,7 +78,9 @@ export function exportMarkdown(doc: MindmapDoc, assetDirectory: string, messages
         if (isTopicImage(node.image)) {
             const filename = slug + '.png';
             images.push({ filename, data: node.image.data.slice('data:image/png;base64,'.length) });
-            imagePaths.set(node.id, './' + destination(encodeURIComponent(assetDirectory)) + '/' + filename);
+            // 保存先は階層を持つため、区切りの `/` を残して各要素だけをエンコードする。
+            const directory = assetDirectory.split('/').map((segment) => destination(encodeURIComponent(segment))).join('/');
+            imagePaths.set(node.id, './' + directory + '/' + filename);
         }
         for (const child of node.children) visit(child, node.id);
     };
@@ -116,7 +118,6 @@ export function exportMarkdown(doc: MindmapDoc, assetDirectory: string, messages
             const owner = commonAncestor(ids);
             const title = '**' + escapeText(kind) + (item.text.trim() ? '：' + escapeText(singleLine(item.text)) : '') + '**';
             const block = [title, '', escapeText(m.markdown.targets) + '：' + ids.map(reference).join('、')];
-            if (kind === m.toolbar.boundary) block.push(escapeText(m.markdown.descendants));
             const group = annotations.get(owner) ?? [];
             group.push(block.join('\n'));
             annotations.set(owner, group);

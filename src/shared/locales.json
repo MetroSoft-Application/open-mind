@@ -139,7 +139,6 @@
             "exportTitle": "Markdown としてエクスポート",
             "annotations": "注釈",
             "targets": "対象",
-            "descendants": "対象の子孫も含みます。",
             "exportFailed": "Markdown のエクスポートに失敗しました: {0}"
         },
         "host": {
@@ -302,7 +301,6 @@
             "exportTitle": "Export as Markdown",
             "annotations": "Annotations",
             "targets": "Targets",
-            "descendants": "Includes descendants of the targets.",
             "exportFailed": "Could not export Markdown: {0}"
         },
         "host": {
@@ -465,7 +463,6 @@
             "exportTitle": "导出为 Markdown",
             "annotations": "注释",
             "targets": "目标",
-            "descendants": "包括目标的子主题。",
             "exportFailed": "无法导出 Markdown: {0}"
         },
         "host": {
@@ -628,7 +625,6 @@
             "exportTitle": "Markdown으로 내보내기",
             "annotations": "주석",
             "targets": "대상",
-            "descendants": "대상의 하위 토픽도 포함합니다.",
             "exportFailed": "Markdown을 내보낼 수 없습니다: {0}"
         },
         "host": {
@@ -791,7 +787,6 @@
             "exportTitle": "Exporter en Markdown",
             "annotations": "Annotations",
             "targets": "Cibles",
-            "descendants": "Inclut les descendants des cibles.",
             "exportFailed": "Impossible d’exporter en Markdown : {0}"
         },
         "host": {
@@ -954,7 +949,6 @@
             "exportTitle": "Als Markdown exportieren",
             "annotations": "Anmerkungen",
             "targets": "Ziele",
-            "descendants": "Schließt die Nachkommen der Ziele ein.",
             "exportFailed": "Markdown konnte nicht exportiert werden: {0}"
         },
         "host": {
@@ -1117,7 +1111,6 @@
             "exportTitle": "Exportar como Markdown",
             "annotations": "Anotaciones",
             "targets": "Destinos",
-            "descendants": "Incluye los descendientes de los destinos.",
             "exportFailed": "No se pudo exportar Markdown: {0}"
         },
         "host": {
