@@ -12,10 +12,11 @@ import * as crypto from 'crypto';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { DRAWIO_SVG_EXTENSION } from '../shared/drawio';
+import { exportMarkdown } from '../shared/markdown';
 import { format, getMessages, resolveLanguage, type Messages, type SupportedLanguage } from '../shared/messages';
 import { createDefaultDoc, isSafeLink, normalizeDoc, normalizeLineEndings, serializeDoc } from '../shared/model';
-import { exportMarkdown } from '../shared/markdown';
 import type { HostToWebviewMessage } from '../shared/protocol';
+import { MINDMAP_EXTENSION, correctedFileName, newFileNameProblem, toMindmapFileName, untitledFileName } from './file-names';
 
 /** Custom Editor の viewType。package.json の contributes.customEditors と一致させる。 */
 const VIEW_TYPE = 'openMind.editor';
@@ -31,12 +32,6 @@ const NEW_COMMAND = 'openMind.new';
  * package.json の contributes.commands と menus（explorer/context）と一致させる。
  */
 const NEW_IN_FOLDER_COMMAND = 'openMind.newInFolder';
-
-/** 新規作成するファイルの拡張子。customEditors の filenamePattern と一致させる。 */
-const MINDMAP_EXTENSION = '.openmind';
-
-/** ファイル名に使えない文字（Windows の制限に合わせる）と制御文字。 */
-const INVALID_FILE_NAME = /[\\/:*?"<>|\u0000-\u001f]/;
 
 /** Webview 由来で、まだ変更イベントで確認していないテキストを保持する上限。超えた分は古い順に捨てる。 */
 const MAX_PENDING = 100;
@@ -72,20 +67,16 @@ function messages(): Messages {
 /**
  * 新規作成時の既定文書テキストを生成する。Webview 側の空ファイル初期化と同じ構造・同じ文言にする。
  * @param m - トピックの文言に使う辞書。
- * @returns 保存形式の JSON テキスト。
+ * @returns 保存形式の JSON テキスト。トピック ID は crypto 由来（`n` と 12 桁の 16 進数）。
  */
 function createDefaultDocText(m: Messages): string {
-    /**
-     * crypto 由来のトピック ID を生成する。
-     * @returns `n` と 12 桁の 16 進数からなる ID。
-     */
-    const id = (): string => 'n' + crypto.randomBytes(6).toString('hex');
-    return serializeDoc(createDefaultDoc({ central: m.topics.central, main: (n) => format(m.topics.mainNumbered, n) }, id));
+    const doc = createDefaultDoc({ central: m.topics.central, main: (n) => format(m.topics.mainNumbered, n) },
+        () => 'n' + crypto.randomBytes(6).toString('hex'));
+    return serializeDoc(doc);
 }
 
 /**
- * 改行を LF に統一した文書本文を返す。
- * Webview は常に LF で送るが、CRLF の文書では挿入時に CRLF へ変換されるため比較前に揃える。
+ * 改行を LF に統一した文書本文を返す。Webview は常に LF で送るが、CRLF の文書では挿入時に CRLF へ変換されるため比較前に揃える。
  * @param document - 対象の文書。
  * @returns LF 改行の本文。
  */
@@ -108,6 +99,68 @@ function getNonce(): string {
  */
 function isRecord(value: unknown): value is Record<string, unknown> {
     return !!value && typeof value === 'object';
+}
+
+/**
+ * ファイルかフォルダが存在するかを調べる。
+ * @param uri - 調べる場所。
+ * @returns 存在すれば true。存在しない、または調べられない場合は false。
+ */
+async function pathExists(uri: vscode.Uri): Promise<boolean> {
+    try {
+        await vscode.workspace.fs.stat(uri);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * 文書のファイル名から拡張子を除いた名前を返す。書き出しの既定のファイル名に使う。
+ * @param document - 対象の文書。
+ * @returns 名前。空なら 'mindmap'。
+ */
+function documentBaseName(document: vscode.TextDocument): string {
+    return path.posix.basename(document.uri.path, path.posix.extname(document.uri.path)) || 'mindmap';
+}
+
+/**
+ * 書き出しの既定の保存先を返す。未保存文書では既定の保存先を指定しない。
+ * @param document - 基準の文書。
+ * @param extension - 拡張子（`.` を含む）。
+ * @returns 文書と同じフォルダの同名ファイル。未保存文書では undefined。
+ */
+function defaultExportUri(document: vscode.TextDocument, extension: string): vscode.Uri | undefined {
+    return document.uri.scheme === 'untitled' ? undefined : vscode.Uri.joinPath(document.uri, '..', documentBaseName(document) + extension);
+}
+
+/**
+ * 保存先の名前を必ず extension で終わらせる。補正後の名前のファイルが既にある場合は、上書きしてよいかを確認する
+ * （保存ダイアログの上書き確認は補正前の名前にしか行われないため）。
+ * @param target - 保存ダイアログで選ばれた場所。
+ * @param extension - 必要な拡張子。
+ * @param m - 文言辞書。
+ * @param replaceSuffix - 補正の前に取り除く末尾。
+ * @returns 保存先。上書きを取り消された場合は undefined。
+ */
+async function withRequiredExtension(target: vscode.Uri, extension: string, m: Messages,
+    replaceSuffix?: RegExp): Promise<vscode.Uri | undefined> {
+    const name = correctedFileName(path.posix.basename(target.path), extension, replaceSuffix);
+    if (!name) return target;
+    const corrected = vscode.Uri.joinPath(target, '..', name);
+    if (!(await pathExists(corrected))) return corrected;
+    const answer = await vscode.window.showWarningMessage(format(m.host.overwriteConfirm, name), { modal: true }, m.host.overwrite);
+    return answer === m.host.overwrite ? corrected : undefined;
+}
+
+/**
+ * 既定内容の .openmind を作成してマインドマップエディタで開く。
+ * @param target - 作成するファイル。
+ * @param m - 既定のトピックの文言に使う辞書。
+ */
+async function createAndOpenMindmap(target: vscode.Uri, m: Messages): Promise<void> {
+    await vscode.workspace.fs.writeFile(target, Buffer.from(createDefaultDocText(m), 'utf8'));
+    await vscode.commands.executeCommand('vscode.openWith', target, VIEW_TYPE);
 }
 
 /**
@@ -146,7 +199,7 @@ class MindmapEditorProvider implements vscode.CustomTextEditorProvider {
         this.panels.add(panel);
         panel.webview.html = await this.getHtml(panel.webview);
 
-        // webview が送ったテキストのうち、まだ変更イベントで確認していないもの。
+        // webview が送ったテキストのうち、まだ変更イベントで確認していないもの
         const pending: PendingEdit[] = [];
         // 編集の適用を直列化する
         let queue: Promise<unknown> = Promise.resolve();
@@ -168,26 +221,23 @@ class MindmapEditorProvider implements vscode.CustomTextEditorProvider {
              * @param e - 変更イベント。
              */
             (e) => {
-                if (e.document.uri.toString() !== document.uri.toString()) {
-                    return;
-                }
-                if (e.contentChanges.length === 0) {
+                if (e.document.uri.toString() !== document.uri.toString() || e.contentChanges.length === 0) {
                     return;
                 }
                 const text = normalizedText(document);
                 const idx = pending.findIndex((p) => p.text === text);
-                if (idx >= 0) {
-                    const stale = pending[idx].stale;
-                    pending.splice(0, idx + 1);
-                    // 自分が送った編集の反映なので通常は webview へ返さない。
-                    // ただし途中で別の内容を通知していた場合は、webview が古い内容を表示しているため再通知する。
-                    // 後続の適用待ちがある場合はその反映時に通知されるため、途中の状態は送らない
-                    if (stale && pending.length === 0) {
-                        postUpdate();
-                    }
+                if (idx < 0) {
+                    postUpdate();
                     return;
                 }
-                postUpdate();
+                const stale = pending[idx].stale;
+                pending.splice(0, idx + 1);
+                // 自分が送った編集の反映なので通常は webview へ返さない。
+                // ただし途中で別の内容を通知していた場合は、webview が古い内容を表示しているため再通知する。
+                // 後続の適用待ちがある場合はその反映時に通知されるため、途中の状態は送らない
+                if (stale && pending.length === 0) {
+                    postUpdate();
+                }
             }
         );
 
@@ -224,16 +274,14 @@ class MindmapEditorProvider implements vscode.CustomTextEditorProvider {
                         });
                         break;
                     case 'undo':
-                        await vscode.commands.executeCommand('undo');
-                        break;
                     case 'redo':
-                        await vscode.commands.executeCommand('redo');
+                        await vscode.commands.executeCommand(msg.type);
                         break;
                     case 'export':
                         await this.exportFile(document, msg);
                         break;
                     case 'exportMarkdown':
-                        // 先行する Webview の編集を適用してから正本を読み取る。
+                        // 先行する Webview の編集を適用してから正本を読み取る
                         await queue;
                         try {
                             await this.exportMarkdownFile(document);
@@ -274,19 +322,18 @@ class MindmapEditorProvider implements vscode.CustomTextEditorProvider {
      * @param postUpdate - Webview へ最新本文を通知する関数。
      * @throws applyEdit が拒否された場合。entry は適用待ちから外す。
      */
-    async replaceAll(
-        document: vscode.TextDocument,
-        entry: PendingEdit,
-        pending: PendingEdit[],
-        postUpdate: () => void
-    ): Promise<void> {
-        const text = entry.text;
-        if (normalizedText(document) === text) {
-            // 変更イベントは発生しないため、ここで登録を外す
+    async replaceAll(document: vscode.TextDocument, entry: PendingEdit, pending: PendingEdit[], postUpdate: () => void): Promise<void> {
+        /**
+         * entry を適用待ちから外す。
+         */
+        const removeEntry = (): void => {
             const idx = pending.indexOf(entry);
             if (idx >= 0) {
                 pending.splice(idx, 1);
             }
+        };
+        if (normalizedText(document) === entry.text) {
+            removeEntry();
             if (entry.stale && pending.length === 0) {
                 postUpdate();
             }
@@ -294,24 +341,18 @@ class MindmapEditorProvider implements vscode.CustomTextEditorProvider {
         }
         const edit = new vscode.WorkspaceEdit();
         const fullRange = new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length));
-        edit.replace(document.uri, fullRange, text);
-        const ok = await vscode.workspace.applyEdit(edit);
-        if (!ok) {
-            const idx = pending.indexOf(entry);
-            if (idx >= 0) {
-                pending.splice(idx, 1);
-            }
+        edit.replace(document.uri, fullRange, entry.text);
+        if (!(await vscode.workspace.applyEdit(edit))) {
+            removeEntry();
             throw new Error('applyEdit was rejected');
         }
     }
 
     /**
-     * Webview が生成した画像を保存ダイアログで指定された場所へエクスポートする。
-     * format は png・svg・drawio（draw.io の図データ入りの SVG）。それ以外の値は svg として扱う。キャンセル時は何もしない。
-     * drawio は draw.io が編集可能な図として開けるよう、保存名を必ず `.drawio.svg` で終わらせる
-     * （保存ダイアログの拡張子の候補は 1 段の `svg` しか指定できず、利用者が `.svg` だけを付けることがあるため）。
-     * 補正後の名前のファイルが既にある場合は、上書きしてよいかを確認し、取り消されたら保存しない。
-     * @param document - 既定の保存先とファイル名の基準にする文書。未保存文書では既定の保存先を指定しない。
+     * Webview が生成した画像を保存ダイアログで指定された場所へエクスポートする。キャンセル時は何もしない。
+     * format は png・svg・drawio（draw.io の図データ入りの SVG）。それ以外の値は svg として扱う。
+     * drawio は draw.io が編集可能な図として開けるよう、保存名を必ず `.drawio.svg` で終わらせる。
+     * @param document - 既定の保存先とファイル名の基準にする文書。
      * @param msg - 未検証の export メッセージ。data は png なら Base64、svg と drawio なら XML テキスト。
      */
     async exportFile(document: vscode.TextDocument, msg: Record<string, unknown>): Promise<void> {
@@ -321,87 +362,50 @@ class MindmapEditorProvider implements vscode.CustomTextEditorProvider {
             void vscode.window.showErrorMessage(m.host.noExportData);
             return;
         }
-        const base = path.basename(document.uri.path, path.extname(document.uri.path)) || 'mindmap';
         const extension = imageFormat === 'drawio' ? DRAWIO_SVG_EXTENSION : '.' + imageFormat;
-        const defaultUri = document.uri.scheme === 'untitled'
-            ? undefined
-            : vscode.Uri.joinPath(document.uri, '..', base + extension);
-        const filters = imageFormat === 'png'
-            ? { [m.host.pngFilter]: ['png'] }
-            : imageFormat === 'drawio' ? { [m.host.drawioFilter]: ['svg'] } : { [m.host.svgFilter]: ['svg'] };
-        let target = await vscode.window.showSaveDialog({ defaultUri, filters, saveLabel: m.host.exportLabel });
+        const filterName = imageFormat === 'png' ? m.host.pngFilter : imageFormat === 'drawio' ? m.host.drawioFilter : m.host.svgFilter;
+        let target = await vscode.window.showSaveDialog({
+            defaultUri: defaultExportUri(document, extension),
+            filters: { [filterName]: [imageFormat === 'png' ? 'png' : 'svg'] },
+            saveLabel: m.host.exportLabel
+        });
+        if (target && imageFormat === 'drawio') {
+            target = await withRequiredExtension(target, DRAWIO_SVG_EXTENSION, m, /\.svg$/i);
+        }
         if (!target) {
             return;
         }
-        if (imageFormat === 'drawio' && !target.path.toLowerCase().endsWith(DRAWIO_SVG_EXTENSION)) {
-            const name = path.posix.basename(target.path).replace(/\.svg$/i, '');
-            target = vscode.Uri.joinPath(target, '..', name + DRAWIO_SVG_EXTENSION);
-            // 保存ダイアログの上書き確認は補正前の名前にしか行われないため、補正後の名前が既にあれば改めて確認する
-            if (await this.exists(target)) {
-                const answer = await vscode.window.showWarningMessage(
-                    format(m.host.overwriteConfirm, path.posix.basename(target.path)), { modal: true }, m.host.overwrite);
-                if (answer !== m.host.overwrite) {
-                    return;
-                }
-            }
-        }
-        const bytes = imageFormat === 'png'
-            ? Buffer.from(msg.data, 'base64')
-            : Buffer.from(msg.data, 'utf8');
-        await vscode.workspace.fs.writeFile(target, bytes);
+        await vscode.workspace.fs.writeFile(target, Buffer.from(msg.data, imageFormat === 'png' ? 'base64' : 'utf8'));
         void vscode.window.showInformationMessage(format(m.host.exported, target.fsPath));
     }
 
     /**
      * 正本から Markdown と画像を生成し、Markdown を指定された .md へ、画像を同じフォルダーの assets/<文書名> へ保存する。
-     * 保存先フォルダーは再利用し、同名の画像は上書きする。
+     * 画像は Markdown Easy Visual Editor の既定（assets/${documentBasename}）と同じ場所に置き、保存先フォルダーは再利用して同名の画像は上書きする。
+     * 画像の保存が成功した後に本文を書き込むことで、リンク切れの本文を作らない。
      * @param document - 書き出すマインドマップ文書。
      */
     async exportMarkdownFile(document: vscode.TextDocument): Promise<void> {
         const m = messages();
         const doc = normalizeDoc(JSON.parse(document.getText()));
-        const base = path.posix.basename(document.uri.path, path.posix.extname(document.uri.path)) || 'mindmap';
-        const defaultUri = document.uri.scheme === 'untitled'
-            ? undefined : vscode.Uri.joinPath(document.uri, '..', base + '.md');
         let target = await vscode.window.showSaveDialog({
-            defaultUri, filters: { Markdown: ['md'] }, saveLabel: m.host.exportLabel
+            defaultUri: defaultExportUri(document, '.md'), filters: { Markdown: ['md'] }, saveLabel: m.host.exportLabel
         });
-        if (!target) return;
-        if (!target.path.toLowerCase().endsWith('.md')) {
-            target = vscode.Uri.joinPath(target, '..', path.posix.basename(target.path) + '.md');
-            if (await this.exists(target)) {
-                const answer = await vscode.window.showWarningMessage(
-                    format(m.host.overwriteConfirm, path.posix.basename(target.path)), { modal: true }, m.host.overwrite);
-                if (answer !== m.host.overwrite) return;
-            }
+        target = target && await withRequiredExtension(target, '.md', m);
+        if (!target) {
+            return;
         }
-        // 画像は Markdown Easy Visual Editor の既定（assets/${documentBasename}）と同じ場所に置き、再エクスポートでは上書きする。
         const documentBasename = path.posix.basename(target.path, path.posix.extname(target.path));
         const directory = vscode.Uri.joinPath(target, '..', 'assets', documentBasename);
         const result = exportMarkdown(doc, 'assets/' + documentBasename, m);
         if (result.images.length) {
             await vscode.workspace.fs.createDirectory(directory);
-            // 画像の保存が成功した後に本文を書き込むことで、リンク切れの本文を作らない。
             for (const image of result.images) {
                 await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(directory, image.filename), Buffer.from(image.data, 'base64'));
             }
         }
         await vscode.workspace.fs.writeFile(target, Buffer.from(result.text, 'utf8'));
         void vscode.window.showInformationMessage(format(m.host.exported, target.fsPath));
-    }
-
-    /**
-     * ファイルが存在するかを調べる。
-     * @param uri - 調べるファイル。
-     * @returns 存在すれば true。存在しない、または調べられない場合は false。
-     */
-    async exists(uri: vscode.Uri): Promise<boolean> {
-        try {
-            await vscode.workspace.fs.stat(uri);
-            return true;
-        } catch {
-            return false;
-        }
     }
 
     /**
@@ -428,20 +432,17 @@ class MindmapEditorProvider implements vscode.CustomTextEditorProvider {
      * @returns Webview に設定する HTML。
      */
     async getHtml(webview: vscode.Webview): Promise<string> {
-        const mediaRoot = this.mediaRoot();
-        const distRoot = this.distRoot();
-        const raw = await vscode.workspace.fs.readFile(vscode.Uri.joinPath(mediaRoot, 'index.html'));
-        const nonce = getNonce();
+        const raw = await vscode.workspace.fs.readFile(vscode.Uri.joinPath(this.mediaRoot(), 'index.html'));
         const replacements: Record<string, string> = {
             '{{cspSource}}': webview.cspSource,
-            '{{nonce}}': nonce,
+            '{{nonce}}': getNonce(),
             '{{language}}': currentLanguage(),
-            '{{styleUri}}': webview.asWebviewUri(vscode.Uri.joinPath(mediaRoot, 'main.css')).toString(),
-            '{{scriptUri}}': webview.asWebviewUri(vscode.Uri.joinPath(distRoot, 'webview.js')).toString()
+            '{{styleUri}}': webview.asWebviewUri(vscode.Uri.joinPath(this.mediaRoot(), 'main.css')).toString(),
+            '{{scriptUri}}': webview.asWebviewUri(vscode.Uri.joinPath(this.distRoot(), 'webview.js')).toString()
         };
         let html = Buffer.from(raw).toString('utf8');
-        for (const key of Object.keys(replacements)) {
-            html = html.split(key).join(replacements[key]);
+        for (const [key, value] of Object.entries(replacements)) {
+            html = html.split(key).join(value);
         }
         return html;
     }
@@ -459,38 +460,9 @@ async function createNewMindmap(): Promise<void> {
         filters: { [m.host.mindmapFilter]: ['openmind'] },
         saveLabel: m.host.createLabel
     });
-    if (!target) {
-        return;
+    if (target) {
+        await createAndOpenMindmap(target, m);
     }
-    await vscode.workspace.fs.writeFile(target, Buffer.from(createDefaultDocText(m), 'utf8'));
-    await vscode.commands.executeCommand('vscode.openWith', target, VIEW_TYPE);
-}
-
-/**
- * ファイルかフォルダが存在するかを調べる。
- * @param uri - 調べる場所。
- * @returns 存在すれば true。存在しない、または調べられない場合は false。
- */
-async function pathExists(uri: vscode.Uri): Promise<boolean> {
-    try {
-        await vscode.workspace.fs.stat(uri);
-        return true;
-    } catch {
-        return false;
-    }
-}
-
-/**
- * 入力されたファイル名に、拡張子 .openmind を補う。前後の空白は取り除く。
- * @param value - 入力されたファイル名。
- * @returns .openmind で終わるファイル名。空なら空文字。
- */
-function toMindmapFileName(value: string): string {
-    const name = value.trim();
-    if (!name) {
-        return '';
-    }
-    return name.toLowerCase().endsWith(MINDMAP_EXTENSION) ? name : name + MINDMAP_EXTENSION;
 }
 
 /**
@@ -498,20 +470,15 @@ function toMindmapFileName(value: string): string {
  * @param folder - 作成先のフォルダ。
  * @param value - 入力されたファイル名（拡張子は省略可）。
  * @param m - 文言辞書。
- * @returns 問題があれば利用者向けのメッセージ。問題がなければ undefined。
+ * @returns 問題があれば利用者向けのメッセージ（空・使えない文字・同名のファイルあり）。問題がなければ undefined。
  */
 async function validateNewFileName(folder: vscode.Uri, value: string, m: Messages): Promise<string | undefined> {
+    const problem = newFileNameProblem(value);
+    if (problem) {
+        return problem === 'empty' ? m.host.newFileEmpty : m.host.newFileInvalid;
+    }
     const name = toMindmapFileName(value);
-    if (!name || name === MINDMAP_EXTENSION) {
-        return m.host.newFileEmpty;
-    }
-    if (INVALID_FILE_NAME.test(name) || name === '.' || name === '..') {
-        return m.host.newFileInvalid;
-    }
-    if (await pathExists(vscode.Uri.joinPath(folder, name))) {
-        return format(m.host.newFileExists, name);
-    }
-    return undefined;
+    return await pathExists(vscode.Uri.joinPath(folder, name)) ? format(m.host.newFileExists, name) : undefined;
 }
 
 /**
@@ -521,9 +488,8 @@ async function validateNewFileName(folder: vscode.Uri, value: string, m: Message
  */
 async function availableFileName(folder: vscode.Uri): Promise<string> {
     for (let i = 1; ; i++) {
-        const name = 'untitled' + (i === 1 ? '' : '-' + i) + MINDMAP_EXTENSION;
-        if (!(await pathExists(vscode.Uri.joinPath(folder, name)))) {
-            return name;
+        if (!(await pathExists(vscode.Uri.joinPath(folder, untitledFileName(i))))) {
+            return untitledFileName(i);
         }
     }
 }
@@ -542,14 +508,13 @@ async function createMindmapInFolder(resource?: vscode.Uri, fileName?: string): 
         return;
     }
     const m = messages();
-    let folder = resource;
+    let folder = vscode.Uri.joinPath(resource, '..');
     try {
-        const stat = await vscode.workspace.fs.stat(resource);
-        if (!(stat.type & vscode.FileType.Directory)) {
-            folder = vscode.Uri.joinPath(resource, '..');
+        if ((await vscode.workspace.fs.stat(resource)).type & vscode.FileType.Directory) {
+            folder = resource;
         }
     } catch {
-        folder = vscode.Uri.joinPath(resource, '..');
+        // 調べられない場所は、ファイルと同じ扱い（親フォルダに作る）にする
     }
     let value = fileName;
     if (typeof value !== 'string') {
@@ -570,9 +535,7 @@ async function createMindmapInFolder(resource?: vscode.Uri, fileName?: string): 
         void vscode.window.showErrorMessage(problem);
         return;
     }
-    const target = vscode.Uri.joinPath(folder, toMindmapFileName(value));
-    await vscode.workspace.fs.writeFile(target, Buffer.from(createDefaultDocText(m), 'utf8'));
-    await vscode.commands.executeCommand('vscode.openWith', target, VIEW_TYPE);
+    await createAndOpenMindmap(vscode.Uri.joinPath(folder, toMindmapFileName(value)), m);
 }
 
 /**
@@ -586,21 +549,21 @@ export function activate(context: vscode.ExtensionContext): void {
         vscode.window.registerCustomEditorProvider(VIEW_TYPE, provider, {
             webviewOptions: { retainContextWhenHidden: true },
             supportsMultipleEditorsPerDocument: true
-        })
-    );
-    context.subscriptions.push(vscode.commands.registerCommand(NEW_COMMAND, createNewMindmap));
-    context.subscriptions.push(vscode.commands.registerCommand(NEW_IN_FOLDER_COMMAND, createMindmapInFolder));
-    context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(
-        /**
-         * 表示言語の設定が変わったら、開いているエディタの文言を切り替える。
-         * @param e - 設定変更イベント。
-         */
-        (e) => {
-            if (e.affectsConfiguration(CONFIG_SECTION + '.language')) {
-                void provider.reloadAll();
+        }),
+        vscode.commands.registerCommand(NEW_COMMAND, createNewMindmap),
+        vscode.commands.registerCommand(NEW_IN_FOLDER_COMMAND, createMindmapInFolder),
+        vscode.workspace.onDidChangeConfiguration(
+            /**
+             * 表示言語の設定が変わったら、開いているエディタの文言を切り替える。
+             * @param e - 設定変更イベント。
+             */
+            (e) => {
+                if (e.affectsConfiguration(CONFIG_SECTION + '.language')) {
+                    void provider.reloadAll();
+                }
             }
-        }
-    ));
+        )
+    );
 }
 
 /**

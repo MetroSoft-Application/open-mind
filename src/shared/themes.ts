@@ -15,13 +15,7 @@ export interface Theme {
     rootFill: string;
     /** 中心トピックの文字色。 */
     rootText: string;
-    /** 主トピックの塗り色。現在は描画に使用せず、主トピックはどのテーマでも枝の色で塗る。 */
-    mainFill: string | null;
-    /** 主トピックの文字色。現在は描画に使用せず、文字色は枝の色に対するコントラスト値から決める。 */
-    mainText: string;
-    /** 主トピックの枠線色。現在は描画に使用せず、主トピックは枠線なしで描く。 */
-    mainStroke: string;
-    /** サブトピックの文字色。 */
+    /** サブトピックの文字色。主トピックはどのテーマでも枝の色で塗り、文字色は枝の色に対するコントラスト値から決める。 */
     subText: string;
     /** 既定の枝の色。branchColors がないテーマでは、主トピックとサブトピックの塗りの基準色にも使う。 */
     line: string;
@@ -44,9 +38,6 @@ export const THEMES: Record<ThemeId, Theme> = {
         background: '#ffffff',
         rootFill: '#2f5bd3',
         rootText: '#ffffff',
-        mainFill: '#e8eefc',
-        mainText: '#1c2950',
-        mainStroke: '#2f5bd3',
         subText: '#2a2a2a',
         line: '#5f7fd6',
         branchColors: null,
@@ -58,9 +49,6 @@ export const THEMES: Record<ThemeId, Theme> = {
         background: '#fbfbfd',
         rootFill: '#2d2f3a',
         rootText: '#ffffff',
-        mainFill: null,
-        mainText: '#ffffff',
-        mainStroke: 'none',
         subText: '#2a2a2a',
         line: '#888888',
         branchColors: ['#e5534b', '#f08c2e', '#d4a40c', '#3fae5a', '#2b9ac8', '#5a6fd6', '#9a5bc4'],
@@ -72,9 +60,6 @@ export const THEMES: Record<ThemeId, Theme> = {
         background: '#f6f5f2',
         rootFill: '#1f3a5f',
         rootText: '#ffffff',
-        mainFill: '#ffffff',
-        mainText: '#1f3a5f',
-        mainStroke: '#1f3a5f',
         subText: '#333333',
         line: '#6b7c93',
         branchColors: null,
@@ -86,9 +71,6 @@ export const THEMES: Record<ThemeId, Theme> = {
         background: '#1f2128',
         rootFill: '#f2b134',
         rootText: '#1f2128',
-        mainFill: '#2f3340',
-        mainText: '#e8e8ea',
-        mainStroke: '#f2b134',
         subText: '#d6d6da',
         line: '#8d93a8',
         branchColors: null,
