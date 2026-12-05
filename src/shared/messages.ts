@@ -40,12 +40,8 @@ function normalizeLanguage(value: string | undefined): string {
  */
 function languageFromLocale(value: string | undefined): SupportedLanguage | undefined {
     const normalized = normalizeLanguage(value);
-    if (!normalized) {
-        return undefined;
-    }
-    if (normalized === 'zh' || normalized.startsWith('zh-cn')) {
-        return 'zh-cn';
-    }
+    if (!normalized) return undefined;
+    if (normalized === 'zh' || normalized.startsWith('zh-cn')) return 'zh-cn';
     const primary = normalized.split('-')[0];
     return (SUPPORTED_LANGUAGES as readonly string[]).includes(primary) ? (primary as SupportedLanguage) : undefined;
 }
@@ -58,10 +54,7 @@ function languageFromLocale(value: string | undefined): SupportedLanguage | unde
  */
 export function resolveLanguage(setting: string | undefined, vscodeLanguage?: string): SupportedLanguage {
     const normalized = normalizeLanguage(setting);
-    if (normalized && normalized !== 'auto') {
-        return languageFromLocale(normalized) ?? 'en';
-    }
-    return languageFromLocale(vscodeLanguage) ?? 'en';
+    return languageFromLocale(normalized && normalized !== 'auto' ? normalized : vscodeLanguage) ?? 'en';
 }
 
 /**

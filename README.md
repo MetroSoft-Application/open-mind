@@ -48,11 +48,15 @@ For a **Relationship**, select two topics and click **Relationship**, or select 
 
 ![Boundary around topics, summary, and relationship](./resources/readme-annotations.png)
 
-Edit **Notes** in the properties panel. Add a **Label** or **Link** from the toolbar; links accept `http`, `https`, and `mailto` URLs. Use `Alt`+click to open a topic link. Search with `Ctrl+F` to find topic text, labels, and notes.
+Edit **Notes** in the properties panel. Add a **Label** or **Link** from the toolbar; links accept `http`, `https`, and `mailto` URLs. Click a topic's link mark (`L`), or `Alt`+click the topic, to open its link; edit the link from the toolbar. Search with `Ctrl+F` to find topic text, labels, and notes.
 
 ## Export and edit the file
 
-Export from the toolbar as **PNG**, **SVG**, or **draw.io SVG** (`.drawio.svg`). The draw.io file keeps map elements editable in draw.io.
+Export from the toolbar as **PNG**, **SVG**, **draw.io SVG** (`.drawio.svg`), or **Markdown** (`.md`). The draw.io file keeps map elements editable in draw.io.
+
+Markdown uses a title for the central topic, second-level headings for main topics, and nested lists for deeper topics. Notes, labels, links, and images are included. Boundaries and summaries become blockquotes referencing their target topics, and relationships become links under their source topics. Only referenced topics receive HTML anchors; renderers that disable HTML may not support those links. Floating topics have their own section and folded branches are included. Visual styling, positions, and image display sizes are not exported.
+
+Embedded images are written as PNG files to `assets/<filename>` in the Markdown document's folder, with relative links in the document. Exporting again to the same file replaces images with the same name in that folder. Keep the Markdown file and its assets together.
 
 Mind maps are JSON files. To edit one as text, choose **Reopen Editor With... > Text Editor**. The [JSON schema](./schema/mindmap.schema.json) provides validation and completion.
 

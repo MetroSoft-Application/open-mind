@@ -28,16 +28,13 @@ describe('theme palettes', () => {
         }
     });
 
+    /** 主トピックはどのテーマでも枝の色で塗るため（layout.ts の colorsOf）、全テーマの枝の色に対する文字色を検証する。 */
     it('テーマ既定の塗り色に対するノード文字色が WCAG AA の比率を満たす', () => {
         for (const id of THEME_IDS) {
             const palette = THEMES[id];
             expect(colorContrastRatio(palette.rootText, palette.rootFill), `${id} root`).toBeGreaterThanOrEqual(4.5);
-            if (palette.mainFill) {
-                expect(colorContrastRatio(palette.mainText, palette.mainFill), `${id} main`).toBeGreaterThanOrEqual(4.5);
-            } else {
-                for (const branch of palette.branchColors || [palette.line]) {
-                    expect(colorContrastRatio(contrastText(branch), branch), `${id} ${branch}`).toBeGreaterThanOrEqual(4.5);
-                }
+            for (const branch of palette.branchColors || [palette.line]) {
+                expect(colorContrastRatio(contrastText(branch), branch), `${id} ${branch}`).toBeGreaterThanOrEqual(4.5);
             }
         }
     });

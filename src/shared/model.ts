@@ -347,50 +347,28 @@ export function normalizeDoc(raw: unknown): MindmapDoc {
         if (!isPlainObject(n)) {
             throw new MindmapFormatError('topicNotObject');
         }
-        if (typeof n.id !== 'string' || n.id === '') {
-            // id のない手書きファイルでも再読込のたびに選択が外れないよう、位置から決定的に付与する
-            n.id = 'p' + path;
-        }
-        if (seen.has(n.id as string)) {
-            n.id = genId();
-        }
+        // id のない手書きファイルでも再読込のたびに選択が外れないよう、位置から決定的に付与する
+        if (typeof n.id !== 'string' || n.id === '') n.id = 'p' + path;
+        if (seen.has(n.id as string)) n.id = genId();
         seen.add(n.id as string);
         n.text = typeof n.text === 'string' ? n.text : (n.text == null ? '' : String(n.text));
-        if (!Array.isArray(n.children)) {
-            n.children = [];
-        }
-        if (n.markers !== undefined && !Array.isArray(n.markers)) {
-            delete n.markers;
-        }
-        if (n.markers) {
-            n.markers = (n.markers as unknown[]).filter((m) => typeof m === 'string');
-        }
-        if (n.note !== undefined && typeof n.note !== 'string') {
-            delete n.note;
-        }
-        if (n.label !== undefined && typeof n.label !== 'string') {
-            delete n.label;
-        }
-        if (n.link !== undefined && !isSafeLink(n.link)) {
-            delete n.link;
-        }
-        // 表示寸法だけが不正な場合は画像本体を残して既定寸法に戻す。
+        if (!Array.isArray(n.children)) n.children = [];
+        if (n.markers !== undefined && !Array.isArray(n.markers)) delete n.markers;
+        if (n.markers) n.markers = (n.markers as unknown[]).filter((m) => typeof m === 'string');
+        if (n.note !== undefined && typeof n.note !== 'string') delete n.note;
+        if (n.label !== undefined && typeof n.label !== 'string') delete n.label;
+        if (n.link !== undefined && !isSafeLink(n.link)) delete n.link;
+        // 表示寸法だけが不正な場合は画像本体を残して既定寸法に戻す
         if (isPlainObject(n.image) && !isTopicImageDisplaySize(n.image.displaySize)) delete n.image.displaySize;
-        if (n.image !== undefined && !isTopicImage(n.image)) {
-            delete n.image;
-        }
-        if (n.style !== undefined && !isPlainObject(n.style)) {
-            delete n.style;
-        }
+        if (n.image !== undefined && !isTopicImage(n.image)) delete n.image;
+        if (n.style !== undefined && !isPlainObject(n.style)) delete n.style;
         n.collapsed = n.collapsed === true;
         // 位置はフリートピックの最上位だけが持つ。木の中で持っていても描画に使わないため削除する
         delete n.position;
         (n.children as unknown[]).forEach((c, i) => fix(c, path + '.' + i));
     };
     fix(raw.root, '0');
-    if (raw.floating !== undefined && !Array.isArray(raw.floating)) {
-        delete raw.floating;
-    }
+    if (raw.floating !== undefined && !Array.isArray(raw.floating)) delete raw.floating;
     if (Array.isArray(raw.floating)) {
         (raw.floating as unknown[]).forEach((n, i) => {
             const position = isPlainObject(n) ? n.position : undefined;
@@ -403,15 +381,9 @@ export function normalizeDoc(raw: unknown): MindmapDoc {
     }
     // 中心トピックは折りたたみ不可
     raw.root.collapsed = false;
-    if (!isLayoutId(raw.layout)) {
-        raw.layout = 'mindmap';
-    }
-    if (!isThemeId(raw.theme)) {
-        raw.theme = DEFAULT_THEME_ID;
-    }
-    if (typeof raw.version !== 'number') {
-        raw.version = 1;
-    }
+    if (!isLayoutId(raw.layout)) raw.layout = 'mindmap';
+    if (!isThemeId(raw.theme)) raw.theme = DEFAULT_THEME_ID;
+    if (typeof raw.version !== 'number') raw.version = 1;
     for (const key of ['boundaries', 'summaries'] as const) {
         if (raw[key] !== undefined) {
             raw[key] = Array.isArray(raw[key]) ? raw[key].filter((item): item is MapAnnotation =>
@@ -446,40 +418,22 @@ function isValidPosition(value: unknown): value is TopicPosition {
  */
 export function serializeNode(n: Topic): Record<string, unknown> {
     const o: Record<string, unknown> = { id: n.id, text: n.text };
-    if (n.position) {
-        o.position = { x: n.position.x, y: n.position.y };
-    }
-    if (n.markers && n.markers.length) {
-        o.markers = n.markers.slice();
-    }
-    if (n.note) {
-        o.note = n.note;
-    }
-    if (n.label) {
-        o.label = n.label;
-    }
-    if (n.link) {
-        o.link = n.link;
-    }
+    if (n.position) o.position = { x: n.position.x, y: n.position.y };
+    if (n.markers && n.markers.length) o.markers = n.markers.slice();
+    if (n.note) o.note = n.note;
+    if (n.label) o.label = n.label;
+    if (n.link) o.link = n.link;
     if (isTopicImage(n.image)) {
         o.image = { data: n.image.data, width: n.image.width, height: n.image.height,
             ...(n.image.displaySize !== undefined ? { displaySize: n.image.displaySize } : {}) };
     }
-    if (n.style && Object.keys(n.style).length) {
-        o.style = Object.assign({}, n.style);
-    }
-    if (n.collapsed) {
-        o.collapsed = true;
-    }
+    if (n.style && Object.keys(n.style).length) o.style = Object.assign({}, n.style);
+    if (n.collapsed) o.collapsed = true;
     // 未知のキーは保持する
     for (const k of Object.keys(n)) {
-        if (!NODE_KEYS.includes(k)) {
-            o[k] = n[k];
-        }
+        if (!NODE_KEYS.includes(k)) o[k] = n[k];
     }
-    if (n.children.length) {
-        o.children = n.children.map(serializeNode);
-    }
+    if (n.children.length) o.children = n.children.map(serializeNode);
     return o;
 }
 
@@ -493,14 +447,10 @@ export function serializeNode(n: Topic): Record<string, unknown> {
 export function serializeDoc(d: MindmapDoc): string {
     const o: Record<string, unknown> = { version: d.version, layout: d.layout, theme: d.theme };
     for (const k of Object.keys(d)) {
-        if (k !== 'root' && k !== 'floating' && !(k in o)) {
-            o[k] = d[k];
-        }
+        if (k !== 'root' && k !== 'floating' && !(k in o)) o[k] = d[k];
     }
     o.root = serializeNode(d.root);
-    if (d.floating && d.floating.length) {
-        o.floating = d.floating.map(serializeNode);
-    }
+    if (d.floating && d.floating.length) o.floating = d.floating.map(serializeNode);
     return JSON.stringify(o, null, 2) + '\n';
 }
 
@@ -517,9 +467,7 @@ export function cloneWithNewIds(node: Topic): Topic {
      */
     const walk = (n: Topic): void => {
         n.id = genId();
-        if (!Array.isArray(n.children)) {
-            n.children = [];
-        }
+        if (!Array.isArray(n.children)) n.children = [];
         n.children.forEach(walk);
     };
     walk(copy);
@@ -532,11 +480,7 @@ export function cloneWithNewIds(node: Topic): Topic {
  * @returns 自身を含まない子孫の数。
  */
 export function countDescendants(node: Topic): number {
-    let c = 0;
-    for (const ch of node.children) {
-        c += 1 + countDescendants(ch);
-    }
-    return c;
+    return node.children.reduce((c, ch) => c + 1 + countDescendants(ch), 0);
 }
 
 /**
@@ -550,14 +494,10 @@ export function collectTopicIdsWithDescendants(roots: readonly Topic[]): string[
     const pending = [...roots].reverse();
     while (pending.length) {
         const node = pending.pop()!;
-        if (seen.has(node.id)) {
-            continue;
-        }
+        if (seen.has(node.id)) continue;
         seen.add(node.id);
         ids.push(node.id);
-        for (let i = node.children.length - 1; i >= 0; i--) {
-            pending.push(node.children[i]);
-        }
+        for (let i = node.children.length - 1; i >= 0; i--) pending.push(node.children[i]);
     }
     return ids;
 }
@@ -572,9 +512,7 @@ export function collectTopicIdsWithDescendants(roots: readonly Topic[]): string[
  */
 export function insertParentTopic(parent: Topic, node: Topic, inserted: Topic): boolean {
     const idx = parent.children.indexOf(node);
-    if (idx < 0) {
-        return false;
-    }
+    if (idx < 0) return false;
     parent.children.splice(idx, 1, inserted);
     inserted.children.push(node);
     return true;
@@ -588,9 +526,7 @@ export function insertParentTopic(parent: Topic, node: Topic, inserted: Topic): 
  */
 export function removeTopicKeepChildren(parent: Topic, node: Topic): boolean {
     const idx = parent.children.indexOf(node);
-    if (idx < 0) {
-        return false;
-    }
+    if (idx < 0) return false;
     parent.children.splice(idx, 1, ...node.children);
     return true;
 }
@@ -609,9 +545,7 @@ export function setCollapsedDeep(node: Topic, collapsed: boolean, includeSelf: b
         changed = true;
     }
     for (const c of node.children) {
-        if (setCollapsedDeep(c, collapsed, true)) {
-            changed = true;
-        }
+        if (setCollapsedDeep(c, collapsed, true)) changed = true;
     }
     return changed;
 }
@@ -624,11 +558,7 @@ export function setCollapsedDeep(node: Topic, collapsed: boolean, includeSelf: b
  * @returns LF 区切りのテキスト。
  */
 export function toOutline(node: Topic, depth: number): string {
-    const lines = ['\t'.repeat(depth) + node.text.replace(/\s*\n\s*/g, ' ')];
-    for (const c of node.children) {
-        lines.push(toOutline(c, depth + 1));
-    }
-    return lines.join('\n');
+    return ['\t'.repeat(depth) + node.text.replace(/\s*\n\s*/g, ' '), ...node.children.map((c) => toOutline(c, depth + 1))].join('\n');
 }
 
 /**
@@ -641,21 +571,12 @@ export function parseOutline(text: string): Topic[] {
     const roots: Topic[] = [];
     const stack: { indent: number; node: Topic }[] = [];
     for (const raw of normalizeLineEndings(text).split('\n')) {
-        if (!raw.trim()) {
-            continue;
-        }
+        if (!raw.trim()) continue;
         const m = /^[ \t]*/.exec(raw)![0];
         const indent = m.replace(/\t/g, '    ').length;
-        const body = raw.slice(m.length).replace(/^([-*+]|\d+[.)])\s+/, '').trim();
-        const n = newNode(body);
-        while (stack.length && stack[stack.length - 1].indent >= indent) {
-            stack.pop();
-        }
-        if (stack.length) {
-            stack[stack.length - 1].node.children.push(n);
-        } else {
-            roots.push(n);
-        }
+        const n = newNode(raw.slice(m.length).replace(/^([-*+]|\d+[.)])\s+/, '').trim());
+        while (stack.length && stack[stack.length - 1].indent >= indent) stack.pop();
+        (stack.length ? stack[stack.length - 1].node.children : roots).push(n);
         stack.push({ indent, node: n });
     }
     return roots;

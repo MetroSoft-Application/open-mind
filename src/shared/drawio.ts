@@ -143,19 +143,11 @@ function vertexXml(v: DrawioVertex): string {
 function edgeXml(e: DrawioEdge): string {
     const attrs = [`id="${escapeXmlAttribute(e.id)}"`, `value="${escapeXmlAttribute(e.text || '')}"`,
     `style="${escapeXmlAttribute(e.style)}"`, 'edge="1"', 'parent="1"'];
-    if (e.source) {
-        attrs.push(`source="${escapeXmlAttribute(e.source)}"`);
-    }
-    if (e.target) {
-        attrs.push(`target="${escapeXmlAttribute(e.target)}"`);
-    }
+    if (e.source) attrs.push(`source="${escapeXmlAttribute(e.source)}"`);
+    if (e.target) attrs.push(`target="${escapeXmlAttribute(e.target)}"`);
     const parts = ['<mxGeometry relative="1" as="geometry">'];
-    if (e.sourcePoint) {
-        parts.push(`<mxPoint x="${num(e.sourcePoint.x)}" y="${num(e.sourcePoint.y)}" as="sourcePoint"/>`);
-    }
-    if (e.targetPoint) {
-        parts.push(`<mxPoint x="${num(e.targetPoint.x)}" y="${num(e.targetPoint.y)}" as="targetPoint"/>`);
-    }
+    if (e.sourcePoint) parts.push(`<mxPoint x="${num(e.sourcePoint.x)}" y="${num(e.sourcePoint.y)}" as="sourcePoint"/>`);
+    if (e.targetPoint) parts.push(`<mxPoint x="${num(e.targetPoint.x)}" y="${num(e.targetPoint.y)}" as="targetPoint"/>`);
     if (e.points && e.points.length) {
         parts.push('<Array as="points">' + e.points.map((p) => `<mxPoint x="${num(p.x)}" y="${num(p.y)}"/>`).join('') + '</Array>');
     }
@@ -215,9 +207,7 @@ export function buildDrawioModel(
  */
 export function embedDrawioModel(svgText: string, model: string): string {
     const open = /<svg\b[^>]*>/.exec(svgText);
-    if (!open) {
-        throw new Error('The SVG root element was not found.');
-    }
+    if (!open) throw new Error('The SVG root element was not found.');
     const tag = open[0].replace(/\scontent="[^"]*"/, '');
     const withContent = tag.replace(/^<svg\b/, `<svg content="${escapeXmlAttribute(model)}"`);
     return svgText.slice(0, open.index) + withContent + svgText.slice(open.index + open[0].length);
